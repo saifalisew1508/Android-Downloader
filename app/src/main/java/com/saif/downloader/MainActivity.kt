@@ -46,9 +46,9 @@ class MainActivity : ComponentActivity() {
             var pendingDownload by rememberSaveable { mutableStateOf("") }
             val browser = remember { BrowserSession(this, settings) }
             val appScope=rememberCoroutineScope()
-            fun queue(link:String,title:String?=null){
+            fun queue(link:String,title:String?=null,request:MediaRequestContext=MediaRequestContext(),direct:MediaLinkResult?=null){
                 appScope.launch {
-                    try {withContext(Dispatchers.IO){if(title!=null)engine.enqueueStream(link,title)else engine.enqueue(link)}; page="Downloads"}
+                    try {withContext(Dispatchers.IO){if(title!=null)engine.enqueueStream(link,title,request)else engine.enqueue(link,direct?.request?:request,direct?.title,direct?.mime)}; page="Downloads"}
                     catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,e.message?:"Download could not start",Toast.LENGTH_LONG).show()}
                 }
             }
@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when(page) {
-                                "Browser" -> BrowserPanel(browser,onDownload={queue(it)},onStream={link,title->queue(link,title)},onSettings={page="Settings"})
+                                "Browser" -> BrowserPanel(browser,onDownload={queue(it)},onStream={link,title,request->queue(link,title,request)},onSettings={page="Settings"},onVerifiedDownload={media->queue(media.url,direct=media)})
                                 "Downloads" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,pendingDownload,{pendingDownload=""},false)}
                                 "Files" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,"",{},true)}
                                 else -> Box(Modifier.padding(horizontal=12.dp)){SettingsPanel(settings,theme,liquid,

@@ -32,22 +32,24 @@ data class Transfer(
 class DownloadEngine(private val context: Context) {
     private val manager = context.getSystemService(DownloadManager::class.java)
     private val streams=StreamStore(context)
-    fun enqueueStream(url:String,title:String)=streams.enqueue(url,title)
+    fun enqueueStream(url:String,title:String,request:MediaRequestContext=MediaRequestContext())=streams.enqueue(url,title,request)
 
-    fun enqueue(input: String): Long {
+    fun enqueue(input: String,contextHeaders:MediaRequestContext=MediaRequestContext(),title:String?=null,mime:String?=null): Long {
         val url = validatedUrl(input) ?: throw IllegalArgumentException("Enter a valid HTTP or HTTPS link")
-        if(mediaSuffix(url)=="m3u8")return enqueueStream(url,"Video")
-        val originalName = safeFileName(URLUtil.guessFileName(url, null, null))
+        if(mediaSuffix(url)=="m3u8")return enqueueStream(url,title?:"Video",contextHeaders)
+        val originalName = safeFileName(URLUtil.guessFileName(url, null, mime))
         val suffix = java.util.UUID.randomUUID().toString().take(8)
         val dot = originalName.lastIndexOf('.')
         val filename = if (dot > 0) originalName.substring(0, dot) + "-" + suffix + originalName.substring(dot)
             else "$originalName-$suffix"
         val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle(originalName)
+            .setTitle(title?.takeIf{it.isNotBlank()}?.take(160)?:originalName)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
             .setAllowedOverMetered(!AppSettings(context).wifiOnly)
             .setAllowedOverRoaming(false)
+        contextHeaders.headers().forEach{(name,value)->request.addRequestHeader(name,value)}
+        if(mime?.startsWith("video/")==true||mime?.startsWith("audio/")==true)request.setMimeType(mime)
         if (AppSettings(context).wifiOnly) request.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
         return manager.enqueue(request)
     }

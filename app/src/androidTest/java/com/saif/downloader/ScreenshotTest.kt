@@ -28,6 +28,11 @@ class ScreenshotTest {
         compose.onAllNodesWithText(text,substring=false).onFirst().performClick()
         compose.waitForIdle()
     }
+    private fun webView(root:android.view.View):android.webkit.WebView? {
+        if(root is android.webkit.WebView)return root
+        if(root is android.view.ViewGroup)for(i in 0 until root.childCount){webView(root.getChildAt(i))?.let{return it}}
+        return null
+    }
     @Test fun captureActualApp(){
         compose.onNodeWithContentDescription("Browser menu").performClick()
         tap("Settings")
@@ -47,9 +52,13 @@ class ScreenshotTest {
         tap("Go")
         compose.waitUntil(15000){compose.onAllNodesWithContentDescription("Find media").fetchSemanticsNodes().isNotEmpty()}
         // Allow the local fixture's HTML and video metadata to initialize.
-        SystemClock.sleep(3500)
+        SystemClock.sleep(5000)
+        // Simulate a quality switch on the local fixture only; the first source must remain in history.
+        compose.runOnUiThread { webView(compose.activity.window.decorView)?.evaluateJavascript("document.querySelector(\'video\').src=\'/sample720.mp4\';document.querySelector(\'video\').load();",null) ?: error("Browser WebView not found") }
+        SystemClock.sleep(5000)
         compose.onNodeWithContentDescription("Find media").performClick()
-        compose.waitUntil(20000){compose.onAllNodesWithText("Preview media").fetchSemanticsNodes().isNotEmpty()}
+        compose.waitUntil(30000){compose.onAllNodesWithText("2 verified media sources").fetchSemanticsNodes().isNotEmpty()}
+        compose.onAllNodesWithText("Preview media").onFirst().assertExists()
         SystemClock.sleep(2000)
         shot("06-media-results")
     }

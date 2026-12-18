@@ -10,27 +10,30 @@ import java.io.ByteArrayOutputStream
 // Metadata requests are bounded and never replay cookies, auth headers or DRM requests.
 object MediaProbe {
     private const val LIMIT=512*1024
-    private fun open(link:String,method:String,range:Boolean=false):HttpURLConnection? {
+    private fun open(link:String,method:String,request:MediaRequestContext,range:Boolean=false):HttpURLConnection? {
         var url=validatedUrl(link) ?: return null
         repeat(4) {
             val c=URL(url).openConnection() as? HttpURLConnection ?: return null
-            c.connectTimeout=3500;c.readTimeout=3500;c.instanceFollowRedirects=false
+            c.connectTimeout=4500;c.readTimeout=4500;c.instanceFollowRedirects=false
             c.requestMethod=method
             c.setRequestProperty("Accept-Encoding","identity")
-            if(range)c.setRequestProperty("Range","bytes=0-0")
+            request.headers().forEach{(name,value)->c.setRequestProperty(name,value)}
+            if(range)c.setRequestProperty("Range","bytes=0-4095")
             try {
                 val code=c.responseCode
                 if(code in 300..399) {
                     val next=c.getHeaderField("Location")?.let{URI(url).resolve(it).toString()}
                     c.disconnect()
-                    url=next?.let(::validatedUrl)?:return null
+                    val target=next?.let(::validatedUrl)?:return null
+                    if(url.startsWith("https:",true)&&target.startsWith("http:",true))return null
+                    url=target
                 } else return c
             } catch(e:Exception){c.disconnect();throw e}
         }
         return null
     }
-    private fun manifest(url:String):Pair<String,String>? {
-        val c=open(url,"GET")?:return null
+    private fun manifest(url:String,request:MediaRequestContext):Pair<String,String>? {
+        val c=open(url,"GET",request)?:return null
         try {
             if(c.responseCode !in 200..299 || c.contentLengthLong>LIMIT)return null
             c.inputStream.use { input ->
@@ -45,50 +48,74 @@ object MediaProbe {
             }
         } finally {c.disconnect()}
     }
-    fun enrich(item:MediaLinkResult):MediaLinkResult=runCatching {
-        var result=item
-        val c=open(item.url,"HEAD")
-        try {
-            val code=c?.responseCode ?: 0
-            if(code in 200..299){
-                val mime=c?.contentType?.substringBefore(';')
-                val bytes=c?.contentLengthLong?.takeIf{it>0}
-                result=result.copy(mime=mime?:item.mime,bytes=bytes?:item.bytes,kind=mediaFormat(item.url,mime).takeUnless{it=="Other"}?:result.kind,verified=true)
-            }
-        } finally {c?.disconnect()}
-        if(!result.verified||result.bytes==null) {
-            val ranged=open(item.url,"GET",true)
-            try{
-                if(ranged!=null && (ranged.responseCode==206 || ranged.responseCode==200)){
-                    val mime=ranged.contentType?.substringBefore(';')
-                    val size=if(ranged.responseCode==206)lengthFromRange(ranged.getHeaderField("Content-Range"))
-                        else ranged.contentLengthLong.takeIf{it>0}
-                    result=result.copy(mime=mime?:result.mime,bytes=size?:result.bytes,kind=mediaFormat(item.url,mime).takeUnless{it=="Other"}?:result.kind,verified=true)
-                }
-            }finally{ranged?.disconnect()}
+    private fun detectSignature(bytes:ByteArray,count:Int):String? {
+        if(count<=0)return null
+        val prefix=String(bytes,0,count.coerceAtMost(128),Charsets.US_ASCII).trimStart()
+        if(prefix.startsWith("#EXTM3U"))return "application/vnd.apple.mpegurl"
+        if(prefix.startsWith("<MPD")||prefix.startsWith("<?xml")&&prefix.contains("<MPD"))return "application/dash+xml"
+        if(prefix.startsWith("<html",true)||prefix.startsWith("<!doctype",true))return "text/html"
+        if(count>=12&&String(bytes,4,4,Charsets.US_ASCII)=="ftyp")return "video/mp4"
+        if(count>=4&&bytes[0]==0x1a.toByte()&&bytes[1]==0x45.toByte()&&bytes[2]==0xdf.toByte()&&bytes[3]==0xa3.toByte())return "video/webm"
+        if(count>=12&&String(bytes,0,4,Charsets.US_ASCII)=="RIFF"){
+            val tag=String(bytes,8,4,Charsets.US_ASCII)
+            if(tag=="AVI ")return "video/x-msvideo"
+            if(tag=="WAVE")return "audio/wav"
         }
-        if(result.kind=="HLS"||result.kind=="DASH"){
-            val raw=manifest(result.url)
-            val meta=raw?.let{(text,base)->if(result.kind=="HLS")parseHls(text,base) else parseDash(text,base)}
-            if(meta!=null){
+        if(prefix.startsWith("ID3"))return "audio/mpeg"
+        if(prefix.startsWith("fLaC"))return "audio/flac"
+        return null
+    }
+    private fun mimeKind(type:String?):String? {
+        val t=type.orEmpty().substringBefore(';').trim().lowercase()
+        return when {
+            t.contains("mpegurl")->"HLS"
+            t=="application/dash+xml"->"DASH"
+            t.startsWith("video/")->"Video"
+            t.startsWith("audio/")->"Audio"
+            else->null
+        }
+    }
+    fun enrich(item:MediaLinkResult):MediaLinkResult {
+        return try {
+            // Verify the actual response body or media MIME. A URL suffix or successful HEAD alone is insufficient.
+            val c=open(item.url,"GET",item.request,true)?:return item.copy(failure="No HTTP response")
+            var result=item
+            try{
+                if(c.responseCode !in listOf(200,206))return item.copy(failure="HTTP ${c.responseCode}")
+                val type=c.contentType?.substringBefore(';')?.trim()
+                val data=ByteArray(4096)
+                var n=0
+                c.inputStream.use{input->
+                    while(n<data.size){val read=input.read(data,n,data.size-n);if(read<=0)break;n+=read}
+                }
+                if(n==0)return item.copy(failure="Empty media response")
+                val signature=detectSignature(data,n)
+                if(signature=="text/html"||type?.startsWith("text/html",true)==true)return item.copy(failure="Source returned HTML instead of video")
+                val mime=signature?:type
+                val kind=mimeKind(mime)?:return item.copy(failure="Response is not a recognized media file")
+                val size=if(c.responseCode==206)lengthFromRange(c.getHeaderField("Content-Range"))else c.contentLengthLong.takeIf{it>0}
+                result=item.copy(kind=kind,mime=mime,bytes=size,verified=kind in listOf("Video","Audio"),finalUrl=c.url.toString(),failure=null)
+            }finally{c.disconnect()}
+            if(result.kind in listOf("HLS","DASH")){
+                val raw=manifest(result.finalUrl?:result.url,item.request)
+                val meta=raw?.let{(text,base)->if(result.kind=="HLS")parseHls(text,base)else parseDash(text,base)}
+                    ?:return result.copy(bytes=null,verified=false,failure="Manifest could not be validated")
                 var duration=meta.duration?:item.duration
-                var isProtected=meta.isProtected
+                var protectedStream=meta.isProtected
                 var live=meta.live
-                if(result.kind=="HLS" && meta.variants.isNotEmpty() && !isProtected){
-                    // One representative variant is enough to obtain VOD duration without fetching segments.
-                    val child=meta.variants.firstNotNullOfOrNull { it.url }?.let{manifest(it)}
-                        ?.let{parseHls(it.first,it.second)}
+                if(result.kind=="HLS"&&meta.variants.isNotEmpty()&&!protectedStream){
+                    val child=meta.variants.firstNotNullOfOrNull{it.url}?.let{manifest(it,item.request)}?.let{parseHls(it.first,it.second)}
                     duration=child?.duration?:duration
-                    isProtected=child?.isProtected==true
+                    protectedStream=child?.isProtected==true
                     live=child?.live==true
                 }
-                val bandwidth=meta.variants.mapNotNull{it.bandwidth}.maxOrNull()
-                result=result.copy(bytes=null,duration=duration,variants=meta.variants,isProtected=isProtected,live=live,requiresMuxer=meta.requiresMuxer,
-                    estimatedBytes=if(duration!=null&&bandwidth!=null&&!live)(duration*bandwidth/8.0).toLong().takeIf{it>0} else null)
-            } else result=result.copy(bytes=null)
-        }
-        result
-    }.getOrDefault(item)
+                val bw=meta.variants.mapNotNull{it.bandwidth}.maxOrNull()
+                result=result.copy(bytes=null,duration=duration,variants=meta.variants,isProtected=protectedStream,live=live,requiresMuxer=meta.requiresMuxer,
+                    verified=true,estimatedBytes=if(duration!=null&&bw!=null&&!live)(duration*bw/8.0).toLong().takeIf{it>0}else null)
+            }
+            result
+        }catch(e:Exception){item.copy(failure=e.message?.take(140)?:"Source verification failed")}
+    }
     private fun parseDash(text:String,base:String):MediaLinkResult? {
         val parser=Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false)

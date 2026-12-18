@@ -10,15 +10,30 @@ data class MediaLinkResult(
     val duration:Double?=null,val width:Int?=null,val height:Int?=null,val bytes:Long?=null,
     val mime:String?=null,val variants:List<MediaVariant> = emptyList(),
     val isProtected:Boolean=false,val live:Boolean=false,val verified:Boolean=false,
-    val estimatedBytes:Long?=null,val requiresMuxer:Boolean=false
+    val estimatedBytes:Long?=null,val requiresMuxer:Boolean=false,
+    val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null
 )
 
 private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv",
     "mp3","m4a","aac","wav","flac","ogg","opus","m3u8","mpd","jpg","jpeg","png","webp","gif","pdf","zip")
 fun mediaSuffix(url:String):String=runCatching {
-    URI(url).path.orEmpty().substringAfterLast('.',"").lowercase(Locale.ROOT)
+    URI(url).path.orEmpty().trimEnd('/').substringAfterLast('/').substringAfterLast('.',"").lowercase(Locale.ROOT)
 }.getOrDefault("")
 fun isMediaUrl(url:String):Boolean=validatedUrl(url)!=null && mediaSuffix(url) in mediaExtensions
+fun isVideoRequest(url:String):Boolean=validatedUrl(url)!=null && mediaFormat(url) in listOf("Video","Audio","HLS","DASH")
+fun normalizedHeight(height:Int?):Int?=height?.let { h -> listOf(144,240,360,480,540,720,1080,1440,2160,4320).firstOrNull{kotlin.math.abs(it-h)<=2}?:h }
+fun mediaFileTitle(url:String):String=runCatching{URI(url).path.trimEnd('/').substringAfterLast('/').take(160)}.getOrDefault("").ifBlank{"Media file"}
+
+data class MediaRequestContext(val referer:String?=null,val userAgent:String?=null){
+    fun headers():Map<String,String> = buildMap {
+        referer?.takeIf{validatedUrl(it)!=null && it.none{c->c.isISOControl()}}?.let{put("Referer",it)}
+        userAgent?.take(500)?.takeIf{it.none{c->c.isISOControl()}}?.let{put("User-Agent",it)}
+    }
+}
+fun publicOrigin(page:String?):String?=runCatching {
+    val uri=URI(page.orEmpty());if(uri.scheme !in listOf("https","http")||uri.host.isNullOrBlank()||uri.userInfo!=null)null
+    else URI(uri.scheme,null,uri.host,uri.port,"/",null,null).toString()
+}.getOrNull()
 fun mediaFormat(url:String,mime:String?=null):String {
     val type=mime.orEmpty().substringBefore(';').lowercase(Locale.ROOT)
     return when {

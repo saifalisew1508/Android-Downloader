@@ -15,6 +15,7 @@ collect(){
 }
 trap collect EXIT
 ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=24' -t 5 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$fixture/sample.mp4"
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=24' -t 5 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$fixture/sample720.mp4"
 ffmpeg -hide_banner -loglevel error -i "$fixture/sample.mp4" -frames:v 1 "$fixture/poster.jpg"
 cat > "$fixture/index.html" <<'HTML'
 <!doctype html>

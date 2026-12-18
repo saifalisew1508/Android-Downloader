@@ -44,3 +44,7 @@ Every successful Android Build attempts six actual emulator screenshots through 
 ## 0.5.0
 
 Compact edge-to-edge browser toolbar, draggable media discovery button, site-specific third-party hostname ad blocker and custom domains. VPN settings/status integrate with Android's system VPN, not an embedded provider. WebView does not support Firefox/uBlock extension installation. Clear single-track VOD HLS quality selection queues a foreground WorkManager job, exporting muxed MPEG-TS or simple fragmented MP4 into Downloads. Separate-track DASH/HLS, encrypted streams, live streams, discontinuities, byte ranges and conversion/remuxing are not supported. Downloaded streams appear alongside direct downloads.
+
+## 0.6.0 — playback-first media discovery
+
+The browser samples the primary HTML media element's currentSrc and actual loaded dimensions/duration; previously observed playback URLs remain available until navigation. Network discovery is limited to media MIME hints, video formats and range candidates. Results are validated with bounded HTTP range responses and manifest parsing before enabling download. When actual player URLs verify successfully, unrelated background requests are omitted. Unavailable player sources display a real error instead of an enabled download action. Browser user-agent and origin-only referrer may be forwarded for public requests; cookies, authorization tokens and DRM credentials are not replayed. Direct download and preview share that request context. Native WebView cannot guarantee access to all embedded or protected sources.

@@ -9,6 +9,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import android.view.ViewGroup
@@ -63,7 +68,9 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     var detectedDownload by mutableStateOf("")
     private var closed=false
     private val observed=ConcurrentHashMap<Int,MutableSet<String>>()
-    fun mediaCount():Int=observed[current]?.let{set->synchronized(set){set.count{mediaFormat(it) in listOf("Video","Audio","HLS","DASH")}}}?:0
+    private val playback=mutableMapOf<Int,LinkedHashMap<String,MediaLinkResult>>()
+    private val generations=mutableMapOf<Int,Int>()
+    fun mediaCount():Int=playback[current]?.size?.takeIf{it>0}?:observed[current]?.let{set->synchronized(set){set.count{isVideoRequest(it)}.coerceAtMost(12)}}?:0
     fun adAllowed():Boolean=settings.values("ad_exceptions").contains(AdBlock.host(url))
     fun toggleSiteAds(){val host=AdBlock.host(url);if(host.isBlank())return;val list=settings.values("ad_exceptions");settings.save("ad_exceptions",if(host in list)list-host else list+host);reload()}
 
@@ -89,13 +96,18 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                 }
                 override fun onPageStarted(view:WebView,url:String,favicon:Bitmap?){
                     requests.clear()
+                    playback.remove(id);generations[id]=(generations[id]?:0)+1
                     topHost.set(AdBlock.host(url))
                 }
                 override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse? {
                     val link=request.url.toString()
                     if(!request.isForMainFrame&&AdBlock.blocked(link,topHost.get(),this@BrowserSession.settings))return AdBlock.response()
-                    if(request.method=="GET" && isMediaUrl(link)) synchronized(requests) {
-                        if(requests.size<150)requests.add(link)
+                    val accept=request.requestHeaders.entries.firstOrNull{it.key.equals("Accept",true)}?.value.orEmpty()
+                    val range=request.requestHeaders.keys.any{it.equals("Range",true)}
+                    val likely=isVideoRequest(link)||accept.contains("video/",true)||accept.contains("audio/",true)||
+                        (range&&mediaSuffix(link) !in setOf("jpg","jpeg","png","webp","gif","js","css","woff","woff2","ts","m4s","aac"))
+                    if(!request.isForMainFrame&&request.method=="GET"&&likely&&validatedUrl(link)!=null)synchronized(requests){
+                        requests.remove(link);requests.add(link);if(requests.size>80)requests.remove(requests.first())
                     }
                     return null
                 }
@@ -131,7 +143,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     fun entries():List<Pair<Int,String>> = tabs.map {it.id to it.url}
     fun remove(id:Int){
         if(tabs.size==1){home();return}
-        observed.remove(id)
+        observed.remove(id);playback.remove(id);generations.remove(id)
         views.remove(id)?.let { (it.parent as? ViewGroup)?.removeView(it);it.destroy() }
         tabs=tabs.filter {it.id!=id}
         if(current==id)current=tabs.last().id
@@ -144,86 +156,85 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     fun bookmark(){if(validatedUrl(url)!=null)settings.save("bookmarks",listOf(url)+settings.values("bookmarks"))}
     fun saved(key:String)=settings.values(key)
     fun clear(key:String)=settings.save(key,emptyList())
-    fun detect(onResult:(List<MediaLinkResult>)->Unit){
-        val active=views[current] ?: return onResult(emptyList())
+    // Poll the currentSrc of the actual player; keep each played quality until navigation.
+    fun capturePlayback(onResult:()->Unit={}){
+        val active=views[current]?:return onResult()
         val tab=current
-        val page=active.url
+        val generation=generations[tab]?:0
+        val request=MediaRequestContext(publicOrigin(active.url),active.settings.userAgentString)
         active.evaluateJavascript("""
             (() => {
-              const found = new Map();
-              const ext = /\.(mp4|m4v|webm|mov|mkv|avi|mp3|m4a|aac|wav|ogg|opus|flac|m3u8|mpd|jpg|jpeg|png|webp|pdf|zip)([?#]|$)/i;
+              const picks=[];
               const scan=(doc,depth)=>{
                 if(depth>3)return;
                 const meta=k=>doc.querySelector('meta[property="'+k+'"],meta[name="'+k+'"]')?.content||'';
-                const title=meta('og:title')||doc.title||'';
-                const thumb=meta('og:image')||meta('twitter:image')||'';
-                const abs=v=>{try{const u=new URL(v,doc.baseURI);return /^https?:$/.test(u.protocol)?u.href:'';}catch(e){return ''}};
-                const add=(v,data={})=>{if(!v||found.size>=100)return;const url=abs(v);if(!url)return;
-                  const old=found.get(url)||{};const merged={...old};
-                  const next={url,title:data.title||title,thumbnail:abs(data.thumbnail||thumb),duration:data.duration,width:data.width,height:data.height,mime:data.mime,kind:data.kind};
-                  for(const [k,value] of Object.entries(next))if(value!==undefined&&value!==null&&value!==''&&(!merged[k]||data.primary))merged[k]=value;
-                  found.set(url,merged);
-                };
                 doc.querySelectorAll('video,audio').forEach(e=>{
-                  const info={title:e.getAttribute('title')||e.getAttribute('aria-label')||title,thumbnail:e.poster||thumb,duration:Number.isFinite(e.duration)?e.duration:null,width:e.videoWidth||null,height:e.videoHeight||null,kind:e.tagName==='VIDEO'?'Video':'Audio',primary:true};
-                  add(e.currentSrc||e.src,info);e.querySelectorAll('source[src]').forEach(s=>add(s.src,{...info,mime:s.type}));
+                  if(e.readyState<1)return;
+                  const src=e.currentSrc;
+                  if(!src||!/^https?:/i.test(src))return;
+                  const r=e.getBoundingClientRect();
+                  const area=Math.max(0,r.width)*Math.max(0,r.height);
+                  const active=!e.paused||e.currentTime>0;
+                  if(e.tagName==='VIDEO'&&area<2500&&!active)return;
+                  const poster=e.poster||meta('og:image')||'';
+                  let thumbnail='';try{thumbnail=poster?new URL(poster,doc.baseURI).href:'';}catch(x){}
+                  picks.push({url:src,title:e.getAttribute('title')||meta('og:title')||doc.title||'',
+                    thumbnail,duration:Number.isFinite(e.duration)?e.duration:null,
+                    width:e.videoWidth||null,height:e.videoHeight||null,kind:e.tagName==='VIDEO'?'Video':'Audio',
+                    score:(active?100000000:0)+Math.min(area,10000000)+(Number.isFinite(e.duration)?Math.min(e.duration,100000)*10:0)});
                 });
-                ['og:video','og:video:url','og:video:secure_url','og:audio','twitter:player:stream'].forEach(k=>{const value=meta(k);if(ext.test(value))add(value,{kind:k.includes('audio')?'Audio':'Video'});});
-                doc.querySelectorAll('script[type="application/ld+json"]').forEach(s=>{
-                  try {
-                    const walk=(v,d)=>{if(!v||d>6)return;if(Array.isArray(v)){v.slice(0,30).forEach(x=>walk(x,d+1));return;}
-                      if(typeof v!=='object')return;
-                      if(v['@type']==='VideoObject'&&v.contentUrl){
-                        let duration=null;
-                        const m=String(v.duration||'').match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/);
-                        if(m)duration=Number(m[1]||0)*3600+Number(m[2]||0)*60+Number(m[3]||0);
-                        add(v.contentUrl,{title:v.name,thumbnail:Array.isArray(v.thumbnailUrl)?v.thumbnailUrl[0]:v.thumbnailUrl,duration,kind:'Video',primary:true});
-                      }
-                      if(v['@graph'])walk(v['@graph'],d+1);if(v.video)walk(v.video,d+1);if(v.mainEntity)walk(v.mainEntity,d+1);
-                    };
-                    walk(JSON.parse(s.textContent),0);
-                  }catch(e){}
-                });
-                doc.querySelectorAll('a[href]').forEach(e=>{if(ext.test(e.href))add(e.href,{title:e.textContent.trim().slice(0,160)});});
-                try{doc.defaultView.performance.getEntriesByType('resource').slice(-300).forEach(e=>{if(ext.test(e.name))add(e.name);});}catch(e){}
-                doc.querySelectorAll('iframe').forEach(frame=>{try{if(frame.contentDocument)scan(frame.contentDocument,depth+1);}catch(e){}});
+                doc.querySelectorAll('iframe').forEach(frame=>{try{if(frame.contentDocument)scan(frame.contentDocument,depth+1);}catch(x){}});
               };
               scan(document,0);
-              return JSON.stringify({title:document.title||'',items:Array.from(found.values())});
+              picks.sort((a,b)=>b.score-a.score);
+              return JSON.stringify(picks.slice(0,1));
             })()
-        """.trimIndent()) { result ->
-            if(closed || current!=tab || active.url!=page){onResult(emptyList());return@evaluateJavascript}
-            val merged=linkedMapOf<String,MediaLinkResult>()
+        """.trimIndent()){result->
+            if(closed||current!=tab||(generations[tab]?:0)!=generation){onResult();return@evaluateJavascript}
             runCatching {
-                val decoded=JSONTokener(result).nextValue() as String
-                val root=org.json.JSONObject(decoded)
-                val array=root.getJSONArray("items")
-                for(index in 0 until array.length()){
-                    val data=array.getJSONObject(index)
-                    val link=validatedUrl(data.optString("url"))?:continue
-                    val mime=data.optString("mime").takeIf{it.isNotBlank()}
-                    val format=mediaFormat(link,mime).takeUnless{it=="Other"}?:data.optString("kind","Other")
-                    merged[link]=MediaLinkResult(link,format,title=data.optString("title").take(250),
-                        thumbnail=validatedUrl(data.optString("thumbnail")),
-                        duration=data.optDouble("duration").takeIf{it.isFinite()&&it>0},
-                        width=data.optInt("width").takeIf{it>0},height=data.optInt("height").takeIf{it>0},mime=mime)
+                val arr=JSONArray(JSONTokener(result).nextValue() as String)
+                val history=playback.getOrPut(tab){linkedMapOf()}
+                for(i in 0 until arr.length()){
+                    val obj=arr.getJSONObject(i)
+                    val link=validatedUrl(obj.optString("url"))?:continue
+                    val kind=mediaFormat(link).takeIf{it in listOf("Video","Audio","HLS","DASH")}?:obj.optString("kind","Video")
+                    val entry=MediaLinkResult(link,kind,title=obj.optString("title").take(250),thumbnail=validatedUrl(obj.optString("thumbnail")),
+                        duration=obj.optDouble("duration").takeIf{it.isFinite()&&it>0},width=obj.optInt("width").takeIf{it>0},
+                        height=normalizedHeight(obj.optInt("height").takeIf{it>0}),playback=true,request=request)
+                    // Never replace known dimensions with transient unknown metadata during a quality switch.
+                    val old=history[link]
+                    history[link]=entry.copy(duration=entry.duration?:old?.duration,height=entry.height?:old?.height,width=entry.width?:old?.width)
+                    if(history.size>12)history.remove(history.keys.first())
                 }
             }
-            val requests=observed[tab]
-            if(requests!=null)synchronized(requests){
-                requests.forEach { link -> merged.putIfAbsent(link,MediaLinkResult(link,mediaFormat(link),title=active.title.orEmpty())) }
-            }
-            val sorted=merged.values.sortedBy{if(it.kind in listOf("Video","HLS","DASH"))0 else if(it.kind=="Audio")1 else 2}
-            onResult(sorted.take(100))
+            onResult()
         }
     }
-    fun close(){closed=true;views.values.forEach{(it.parent as? ViewGroup)?.removeView(it);it.destroy()};views.clear();observed.clear()}
+    fun detect(onResult:(List<MediaLinkResult>)->Unit){
+        val active=views[current]?:return onResult(emptyList())
+        val tab=current
+        val gen=generations[tab]?:0
+        capturePlayback {
+            if(closed||tab!=current||gen!=(generations[tab]?:0)){onResult(emptyList());return@capturePlayback}
+            val request=MediaRequestContext(publicOrigin(active.url),active.settings.userAgentString)
+            val primary=playback[tab]?.values?.toList().orEmpty().reversed()
+            val candidates=linkedMapOf<String,MediaLinkResult>()
+            primary.forEach{candidates[it.url]=it}
+            val requests=observed[tab]
+            if(requests!=null)synchronized(requests){
+                requests.toList().asReversed().sortedBy{if(mediaFormat(it) in listOf("HLS","DASH"))0 else if(isVideoRequest(it))1 else 2}
+                    .take(12).forEach{link->candidates.putIfAbsent(link,MediaLinkResult(link,mediaFormat(link),title=mediaFileTitle(link),request=request))}
+            }
+            onResult(candidates.values.take(24))
+        }
+    }
+    fun close(){closed=true;views.values.forEach{(it.parent as? ViewGroup)?.removeView(it);it.destroy()};views.clear();observed.clear();playback.clear();generations.clear()}
 }
 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(String,String)->Unit,onSettings:()->Unit) {
+fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(String,String,MediaRequestContext)->Unit,onSettings:()->Unit,onVerifiedDownload:(MediaLinkResult)->Unit) {
     var address by remember(browser.activeId,browser.url){mutableStateOf(browser.url)}
     var menu by remember {mutableStateOf(false)}
     var dialog by remember {mutableStateOf("")}
@@ -234,8 +245,19 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
     val focus=androidx.compose.ui.platform.LocalFocusManager.current
     val url=browser.url
     var mediaCount by remember {mutableIntStateOf(0)}
-    LaunchedEffect(url,browser.activeId){while(true){mediaCount=browser.mediaCount();delay(900)}}
-    fun detect(){if(!detecting){detecting=true;browser.detect{candidates=it;detecting=false;dialog="Media"}}}
+    val scope=rememberCoroutineScope()
+    LaunchedEffect(url,browser.activeId){while(true){if(url.isNotBlank())browser.capturePlayback{mediaCount=browser.mediaCount()};delay(1100)}}
+    fun detect(){if(!detecting){detecting=true;candidates=emptyList();dialog="Media";browser.detect{raw->scope.launch {
+        try {
+            val limit=Semaphore(3)
+            suspend fun verify(items:List<MediaLinkResult>)=coroutineScope{items.map{item->async(Dispatchers.IO){limit.withPermit{MediaProbe.enrich(item)}}}.map{it.await()}}
+            val primary=verify(raw.filter{it.playback}.take(12))
+            val usable=primary.filter{it.verified}
+            val fallback=if(usable.isEmpty())verify(raw.filterNot{it.playback}.take(10)).filter{it.verified}else emptyList()
+            val unique=(usable+fallback).distinctBy{it.finalUrl?:it.url}
+            candidates=unique+primary.filterNot{it.verified}.take(2)
+        }finally{detecting=false}
+    }}}}
     BackHandler(url.isNotEmpty()){if(!browser.back())browser.home()}
     Column(Modifier.fillMaxSize()) {
         Surface(color=MaterialTheme.colorScheme.surface.copy(alpha=0.94f),tonalElevation=2.dp) {
@@ -331,11 +353,12 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
                         }
                     }
                     "Media" -> {
-                        if(candidates.isEmpty()) Text("No media found. Play the video briefly, then scan again.")
-                        else Text("${candidates.size} media sources · metadata loads as cards appear",style=MaterialTheme.typography.bodySmall)
+                        if(detecting){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Checking actual video sources…",style=MaterialTheme.typography.bodySmall)}
+                        else if(candidates.isEmpty()) Text("No verified media found. Play the video or switch quality, then scan again.")
+                        else Text("${candidates.count{it.verified}} verified media sources",style=MaterialTheme.typography.bodySmall)
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             items(candidates,key={it.url}){item->
-                                MediaResultCard(item,onDownload={dialog="";onDownload(it)},onPreview={preview=it},onStream={link,title->dialog="";onStream(link,title)})
+                                MediaResultCard(item,onDownload={dialog="";onVerifiedDownload(it)},onPreview={preview=it},onStream={link,title,request->dialog="";onStream(link,title,request)})
                             }
                         }
                     }
@@ -353,14 +376,12 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
 }
 
 @Composable
-private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit,onPreview:(MediaLinkResult)->Unit,onStream:(String,String)->Unit) {
+private fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->Unit,onPreview:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit) {
     val context=LocalContext.current
-    val enriched by produceState(item,item.url,item){
-        value=withContext(Dispatchers.IO){MediaProbe.enrich(item)}
-    }
+    val enriched=item
     var selected by remember(enriched.url){mutableStateOf<MediaVariant?>(null)}
     val quality=selected?:enriched.variants.firstOrNull()
-    val format=mediaSuffix(enriched.url).uppercase().ifBlank{enriched.mime?.substringAfter('/')?.uppercase()?:enriched.kind}
+    val format=when(enriched.kind){"HLS"->"M3U8";"DASH"->"MPD";else ->mediaSuffix(enriched.finalUrl?:enriched.url).uppercase().ifBlank{enriched.mime?.substringAfter('/')?.uppercase()?:enriched.kind}}
     GlassPanel(Modifier.fillMaxWidth(),22){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
@@ -401,17 +422,18 @@ private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit,onPre
                 }
             }
             Text(enriched.url,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
-            if(!enriched.isProtected && enriched.mime?.startsWith("text/html")!=true && enriched.kind in listOf("Video","Audio","HLS","DASH")) {
+            if(enriched.verified && !enriched.isProtected && enriched.mime?.startsWith("text/html")!=true && enriched.kind in listOf("Video","Audio","HLS","DASH")) {
                 OutlinedButton(onClick={onPreview(enriched)},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
             }
             when {
+                !enriched.verified -> Text("Unavailable: "+(enriched.failure?:"Media response could not be verified"),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                 enriched.isProtected -> Text("Protected or encrypted stream · not downloadable.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="DASH" -> Text("DASH merging is not yet supported.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="HLS" && enriched.live -> Text("Live stream saving is not supported.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="HLS" && enriched.requiresMuxer -> Text("Separate audio/video tracks require a muxer.",style=MaterialTheme.typography.bodySmall)
-                enriched.kind=="HLS" -> Button(onClick={onStream(quality?.url?:enriched.url,enriched.title.ifBlank{"Video"}+(quality?.label?.let{" "+it}?:""))},modifier=Modifier.fillMaxWidth(),enabled=enriched.verified){Text("Download "+(quality?.label?:"video"))}
+                enriched.kind=="HLS" -> Button(onClick={onStream(quality?.url?:enriched.url,enriched.title.ifBlank{"Video"}+(quality?.label?.let{" "+it}?:""),enriched.request)},modifier=Modifier.fillMaxWidth(),enabled=enriched.verified){Text("Download "+(quality?.label?:"video"))}
                 enriched.mime?.startsWith("text/html")==true -> Text("This link points to a webpage, not a media file.",style=MaterialTheme.typography.bodySmall)
-                else -> Button(onClick={onDownload(enriched.url)},modifier=Modifier.fillMaxWidth()){Text("Download file")}
+                else -> Button(onClick={onDownload(enriched)},modifier=Modifier.fillMaxWidth()){Text("Download file")}
             }
         }
     }

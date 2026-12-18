@@ -42,7 +42,7 @@ class StreamStore(private val context: Context) {
                 0,j.optLong("bytes"),j.optLong("total",-1),true,j.optString("detail").takeIf{it.isNotBlank()})
         }
     }
-    fun enqueue(url:String,title:String):Long {
+    fun enqueue(url:String,title:String,headers:MediaRequestContext=MediaRequestContext()):Long {
         require(validatedUrl(url)!=null){"Invalid stream URL"}
         val id=synchronized(lock){var id=-System.currentTimeMillis();while(get(id)!=null)id--;id}
         val request=OneTimeWorkRequestBuilder<StreamWorker>()
@@ -51,7 +51,7 @@ class StreamStore(private val context: Context) {
                 if(AppSettings(context).wifiOnly)NetworkType.UNMETERED else NetworkType.CONNECTED).build())
             .build()
         put(id,JSONObject().put("url",url).put("title",safeFileName(title.ifBlank{"Video"}))
-            .put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
+            .put("referer",headers.referer).put("userAgent",headers.userAgent).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
         WorkManager.getInstance(context).enqueue(request)
         return id
     }
@@ -89,11 +89,13 @@ internal fun parseClearVodHls(text:String,base:String):ClearPlaylist {
 class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
     private val store=StreamStore(context)
     private val id=inputData.getLong("id",0)
+    private val requestContext by lazy { val j=store.get(id);MediaRequestContext(j?.optString("referer")?.takeIf{it.isNotBlank()},j?.optString("userAgent")?.takeIf{it.isNotBlank()}) }
     private fun connection(url:String):HttpURLConnection {
         var current=validatedUrl(url)?:error("Invalid URL")
         repeat(5){
             val c=URL(current).openConnection() as HttpURLConnection
             c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=20000
+            requestContext.headers().forEach{(name,value)->c.setRequestProperty(name,value)}
             val code=try{c.responseCode}catch(e:Exception){c.disconnect();throw e}
             if(code in 300..399){
                 val next=c.getHeaderField("Location");c.disconnect()

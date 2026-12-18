@@ -15,6 +15,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 
 // In-app preview using the open-source AndroidX Media3 player.
@@ -25,7 +27,8 @@ fun MediaPreview(item:MediaLinkResult,onDismiss:()->Unit) {
     val owner=LocalLifecycleOwner.current
     var error by remember(item.url){mutableStateOf<String?>(null)}
     val player=remember(item.url){
-        ExoPlayer.Builder(context).build().apply {
+        val source=DefaultHttpDataSource.Factory().setDefaultRequestProperties(item.request.headers())
+        ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(source)).build().apply {
             val media=MediaItem.Builder().setUri(item.url)
             when(item.kind){
                 "HLS"->media.setMimeType(MimeTypes.APPLICATION_M3U8)
