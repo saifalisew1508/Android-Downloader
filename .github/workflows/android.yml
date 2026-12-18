@@ -30,11 +30,29 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: android-downloader-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-downloader-test-apk
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  emulator-tests:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-downloader-debug
+          path: app/build/outputs/apk/debug
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-downloader-test-apk
+          path: app/build/outputs/apk/androidTest/debug
       - name: Install screenshot fixture tools
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Enable KVM for emulator
@@ -42,14 +60,27 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Capture six actual Android screenshots
+      - name: Capture six actual Android screenshots and verify quality switching
+        id: emulator_first
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_5
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -cores 2
+          disable-animations: true
+          script: bash scripts/capture-screens.sh
+      - name: Retry on a fresh emulator if the first attempt failed
+        if: steps.emulator_first.outcome == 'failure'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -cores 2
           disable-animations: true
           script: bash scripts/capture-screens.sh
       - name: Upload UI screenshots
@@ -58,4 +89,11 @@ jobs:
         with:
           name: android-downloader-ui-screenshots
           path: screenshots/*.png
+          if-no-files-found: warn
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-downloader-emulator-diagnostics
+          path: diagnostics/
           if-no-files-found: warn

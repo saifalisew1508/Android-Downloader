@@ -1,30 +1,57 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-mkdir -p screenshots
+mkdir -p screenshots diagnostics
+rm -f screenshots/*.png
+attempt="$(date +%s)"
+logdir="diagnostics/$attempt"
+mkdir -p "$logdir"
 fixture=$(mktemp -d)
 server=""
-collect(){
-  if adb shell run-as com.saif.downloader ls files/screenshots >/dev/null 2>&1; then
-    for name in $(adb shell run-as com.saif.downloader ls files/screenshots | tr -d '\r'); do
-      [[ "$name" == *.png ]] || continue
-      adb exec-out run-as com.saif.downloader cat "files/screenshots/$name" > "screenshots/$name"
-    done
-  fi
-  if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; fi
+collector=""
+logger=""
+collect_frames(){
+  local name tmp
+  for name in $(timeout 5 adb shell run-as com.saif.downloader ls files/screenshots 2>/dev/null | tr -d '\r' || true); do
+    [[ "$name" == *.png ]] || continue
+    [[ -s "screenshots/$name" ]] && continue
+    tmp="screenshots/$name.$BASHPID.part"
+    if timeout 10 adb exec-out run-as com.saif.downloader cat "files/screenshots/$name" > "$tmp" && [[ -s "$tmp" ]]; then
+      mv -f "$tmp" "screenshots/$name"
+      echo "Collected $name"
+    else
+      rm -f "$tmp"
+    fi
+  done
+}
+cleanup(){
+  set +e
+  if [[ -n "$collector" ]]; then kill "$collector" 2>/dev/null; wait "$collector" 2>/dev/null; fi
+  collect_frames
+  mkdir -p "$logdir/screenshots"
+  cp screenshots/*.png "$logdir/screenshots/" 2>/dev/null
+  timeout 5 adb logcat -d -b crash > "$logdir/crash.log" 2>&1
+  if [[ -n "$logger" ]]; then kill "$logger" 2>/dev/null; wait "$logger" 2>/dev/null; fi
+  free -m > "$logdir/final-memory.txt"
+  cp /tmp/downloader-fixture.log "$logdir/fixture.log" 2>/dev/null
+  if [[ -n "$server" ]]; then kill "$server" 2>/dev/null; fi
   rm -rf "$fixture"
 }
-trap collect EXIT
-ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=24' -t 5 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$fixture/sample.mp4"
-ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=24' -t 5 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$fixture/sample720.mp4"
+trap cleanup EXIT
+free -m > "$logdir/initial-memory.txt"
+adb shell getprop ro.build.version.sdk > "$logdir/android-api.txt"
+adb logcat -v threadtime -b all > "$logdir/logcat.txt" 2>&1 &
+logger=$!
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=12' -t 2 -c:v libx264 -profile:v baseline -threads 2 -preset ultrafast -pix_fmt yuv420p -movflags +faststart "$fixture/sample.mp4"
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=12' -t 2 -c:v libx264 -profile:v baseline -threads 2 -preset ultrafast -pix_fmt yuv420p -movflags +faststart "$fixture/sample720.mp4"
 ffmpeg -hide_banner -loglevel error -i "$fixture/sample.mp4" -frames:v 1 "$fixture/poster.jpg"
 cat > "$fixture/index.html" <<'HTML'
 <!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Color motion · Sample video</title>
 <meta property="og:title" content="Color motion · Sample video">
 <meta property="og:image" content="/poster.jpg">
-<script type="application/ld+json">{"@type":"VideoObject","name":"Color motion · Sample video","contentUrl":"/sample.mp4","thumbnailUrl":"/poster.jpg","duration":"PT5S"}</script>
+<script type="application/ld+json">{"@type":"VideoObject","name":"Color motion · Sample video","contentUrl":"/sample.mp4","thumbnailUrl":"/poster.jpg","duration":"PT2S"}</script>
 <style>body{font:18px system-ui;color:#18314b;background:#edf4fa;padding:20px}video{width:100%;border-radius:18px}h1{font-size:25px}</style></head>
-<body><h1>Color motion</h1><video controls preload="metadata" poster="/poster.jpg" src="/sample.mp4"></video><p>Local test clip · 5 seconds · 360p</p></body></html>
+<body><h1>Color motion</h1><video controls preload="metadata" poster="/poster.jpg" src="/sample.mp4"></video><p>Local test clip · 2 seconds · 360p</p></body></html>
 HTML
 # WebView media loading needs proper byte-range responses, including on loopback.
 python3 - "$fixture" >/tmp/downloader-fixture.log 2>&1 <<'PYTHON' &
@@ -60,16 +87,23 @@ os.chdir(sys.argv[1])
 ThreadingHTTPServer(("127.0.0.1", 8765), Handler).serve_forever()
 PYTHON
 server=$!
+for attempt_no in {1..20}; do curl -fsS http://127.0.0.1:8765/index.html -o /dev/null && break; sleep 0.5; done
+curl -fsS http://127.0.0.1:8765/index.html -o /dev/null
 adb reverse tcp:8765 tcp:8765
 adb shell settings put system system_locales en-US || true
 adb shell input keyevent 82
-gradle :app:assembleDebugAndroidTest --no-daemon
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-timeout 180 adb shell am instrument -w -r com.saif.downloader.test/androidx.test.runner.AndroidJUnitRunner | tee screenshots/instrumentation.log
-# Manual ADB instrumentation keeps the target app installed until screenshot collection.
-grep -q 'OK (1 test)' screenshots/instrumentation.log
-collect
-trap - EXIT
+# Copy completed screenshots to the host while the test is running, not only at shutdown.
+(while true; do collect_frames; sleep 2; done) &
+collector=$!
+run_test(){
+  local method="$1"
+  timeout 150 adb shell am instrument -w -r -e class "com.saif.downloader.ScreenshotTest#$method" com.saif.downloader.test/androidx.test.runner.AndroidJUnitRunner | tee "$logdir/$method.log"
+  grep -q 'OK (1 test)' "$logdir/$method.log"
+}
+run_test captureActualApp
+collect_frames
 test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 6
-
+# The six screenshots are safely on the host before running the quality-switch regression.
+run_test retainsBothObservedQualities

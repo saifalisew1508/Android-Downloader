@@ -21,8 +21,11 @@ class ScreenshotTest {
         SystemClock.sleep(700)
         val bitmap=instrumentation.uiAutomation.takeScreenshot()?:error("Screenshot failed")
         val folder=File(instrumentation.targetContext.filesDir,"screenshots").apply{mkdirs()}
-        File(folder,"$name.png").outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
+        val temp=File(folder,"$name.tmp")
+        temp.outputStream().use{check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
         bitmap.recycle()
+        check(temp.renameTo(File(folder,"$name.png")))
+        android.util.Log.i("DownloaderScreenshots","Captured $name")
     }
     private fun tap(text:String){
         compose.onAllNodesWithText(text,substring=false).onFirst().performClick()
@@ -70,22 +73,30 @@ class ScreenshotTest {
         tap("Dark")
         tap("Browser")
         shot("05-browser-dark")
+        openFixture()
+        waitForQuality("sample.mp4")
+        compose.onNodeWithContentDescription("Find media").performClick()
+        compose.waitUntil(25000){compose.onAllNodesWithText("1 verified media sources").fetchSemanticsNodes().isNotEmpty()}
+        compose.onAllNodesWithText("Preview media").onFirst().assertExists()
+        shot("06-media-results")
+    }
+
+    private fun openFixture(){
         compose.onNode(hasSetTextAction()).performTextReplacement("http://127.0.0.1:8765/index.html")
         tap("Go")
         compose.waitUntil(15000){compose.onAllNodesWithContentDescription("Find media").fetchSemanticsNodes().isNotEmpty()}
+    }
+
+    @Test fun retainsBothObservedQualities(){
+        openFixture()
         waitForQuality("sample.mp4")
-        // Confirm the first source, then switch the real player's URL.
-        compose.onNodeWithContentDescription("Find media").performClick()
-        compose.waitUntil(25000){compose.onAllNodesWithText("1 verified media sources").fetchSemanticsNodes().isNotEmpty()}
-        instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-        compose.waitForIdle()
-        js("(()=>{const v=document.querySelector('video');v.src='/sample720.mp4';v.load();return true})()")
+        android.util.Log.i("DownloaderScreenshots","First source loaded")
+        // Change the HTML video's source without opening and dismissing a second sheet.
+        check(js("(()=>{const v=document.querySelector('video');v.src='/sample720.mp4';v.load();return true})()")=="true")
         waitForQuality("sample720.mp4")
+        android.util.Log.i("DownloaderScreenshots","Second source loaded")
         compose.onNodeWithContentDescription("Find media").performClick()
         compose.waitUntil(30000){compose.onAllNodesWithText("2 verified media sources").fetchSemanticsNodes().isNotEmpty()}
         compose.onAllNodesWithText("Preview media").onFirst().assertExists()
-        SystemClock.sleep(2000)
-        shot("06-media-results")
     }
 }
-
