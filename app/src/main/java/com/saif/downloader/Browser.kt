@@ -197,6 +197,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                 for(i in 0 until arr.length()){
                     val obj=arr.getJSONObject(i)
                     val link=validatedUrl(obj.optString("url"))?:continue
+                    if(AdBlock.blocked(link,AdBlock.host(active.url.orEmpty()),settings))continue
                     val kind=mediaFormat(link).takeIf{it in listOf("Video","Audio","HLS","DASH")}?:obj.optString("kind","Video")
                     val entry=MediaLinkResult(link,kind,title=obj.optString("title").take(250),thumbnail=validatedUrl(obj.optString("thumbnail")),
                         duration=obj.optDouble("duration").takeIf{it.isFinite()&&it>0},width=obj.optInt("width").takeIf{it>0},
@@ -219,10 +220,10 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
             val request=MediaRequestContext(publicOrigin(active.url),active.settings.userAgentString)
             val primary=playback[tab]?.values?.toList().orEmpty().reversed()
             val candidates=linkedMapOf<String,MediaLinkResult>()
-            primary.forEach{candidates[it.url]=it}
+            primary.filterNot{AdBlock.blocked(it.url,AdBlock.host(active.url.orEmpty()),settings)}.forEach{candidates[it.url]=it}
             val requests=observed[tab]
             if(requests!=null)synchronized(requests){
-                requests.toList().asReversed().sortedBy{if(mediaFormat(it) in listOf("HLS","DASH"))0 else if(isVideoRequest(it))1 else 2}
+                requests.toList().asReversed().filterNot{AdBlock.blocked(it,AdBlock.host(active.url.orEmpty()),settings)}.sortedBy{if(mediaFormat(it) in listOf("HLS","DASH"))0 else if(isVideoRequest(it))1 else 2}
                     .take(12).forEach{link->candidates.putIfAbsent(link,MediaLinkResult(link,mediaFormat(link),title=mediaFileTitle(link),request=request))}
             }
             onResult(candidates.values.take(24))

@@ -49,6 +49,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             DisposableEffect(browser) { onDispose { browser.close() } }
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) {
+                    FilterProfile.entries.forEach { profile ->
+                        val count=AdBlock.load(this@MainActivity,profile)
+                        if(settings.adBlock&&settings.filterEnabled(profile)&&count==0)
+                            runCatching{AdBlock.refresh(this@MainActivity,profile)}
+                    }
+                }
+            }
             val dark = when(theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
             LaunchedEffect(incoming) {
                 if (incoming.isNotBlank()) { pendingDownload = incoming; incoming = ""; page = "Downloads" }

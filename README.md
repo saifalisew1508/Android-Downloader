@@ -55,3 +55,9 @@ The browser samples the primary HTML media element's currentSrc and actual loade
 Uses the Portfolio Study page's neutral light/dark palette, single translucent surfaces and subtle borders. Removes the gradient backdrop and optical shader, including the previous liquid-glass switch. These native surfaces simulate frost over a solid backdrop rather than blurring webpage pixels.
 
 Media detection still prioritizes the actual loaded player URL and remembers observed qualities. Verified direct MP4 files with a complete movie header in the first 128 KiB now expose duration and video dimensions even without DOM metadata; standalone fragments are rejected. Media labels use response MIME rather than redirect suffix. Metadata outside the bounded prefix, unsupported formats, or missing posters remain unknown. No site-specific extractor, authentication or access-control bypass is provided.
+
+## 0.8.0 — selectable network ad filtering and Private DNS
+
+Independent EasyList, EasyPrivacy and AdGuard DNS filter subscriptions, with public HTTPS updates and locally cached last-good rules. EasyList and EasyPrivacy are enabled by default; AdGuard is optional. A small native network-rule parser handles domain anchors, literal path prefixes, third-party restrictions and exceptions. Unsupported cosmetic/scriptlet/regex/resource-type rules are skipped: this is not uBlock Origin, AdGuard's browser extension, or Ghostery's full engine. Known blocked requests are excluded before media collection and again at scan time. Site exceptions override the filters; reload a page after changing settings. First-party ads and video served from the same host cannot reliably be separated by DNS/domain filtering.
+
+Private DNS setup shows current network status, offers an editable provider hostname and copying, and opens Android's settings. The actual device-wide configuration requires the user's action; no VPN/tunnel or privileged DNS setting modification is added.
