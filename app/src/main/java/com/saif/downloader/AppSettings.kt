@@ -16,9 +16,6 @@ class AppSettings(context: Context) {
     var theme: String
         get() = prefs.getString("theme","System") ?: "System"
         set(value) { prefs.edit().putString("theme",value).apply() }
-    var liquid: Boolean
-        get()=prefs.getBoolean("liquid",true)
-        set(value){prefs.edit().putBoolean("liquid",value).apply()}
     var wifiOnly: Boolean
         get()=prefs.getBoolean("wifi_only",false)
         set(value){prefs.edit().putBoolean("wifi_only",value).apply()}
@@ -36,7 +33,7 @@ class AppSettings(context: Context) {
 }
 
 @Composable
-fun SettingsPanel(settings: AppSettings, theme:String, liquid:Boolean, onTheme:(String)->Unit,onLiquid:(Boolean)->Unit) {
+fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit) {
     var wifi by remember { mutableStateOf(settings.wifiOnly) }
     var history by remember { mutableStateOf(settings.historyEnabled) }
     var cookies by remember { mutableStateOf(settings.cookies) }
@@ -52,7 +49,7 @@ fun SettingsPanel(settings: AppSettings, theme:String, liquid:Boolean, onTheme:(
                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     listOf("System","Light","Dark").forEach { FilterChip(theme==it,{onTheme(it)},{Text(it)}) }
                 }
-                PreferenceRow("Liquid glass","Refractive GPU lens on Android 13+",liquid,onLiquid)
+                Text("Frosted glass",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         GlassPanel(Modifier.fillMaxWidth()) {
@@ -95,3 +92,4 @@ private fun PreferenceRow(title:String,description:String,checked:Boolean,onChan
         Switch(checked=checked,onCheckedChange=onChange)
     }
 }
+

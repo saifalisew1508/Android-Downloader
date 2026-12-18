@@ -254,17 +254,17 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
             val primary=verify(raw.filter{it.playback}.take(12))
             val usable=primary.filter{it.verified}
             val fallback=if(usable.isEmpty())verify(raw.filterNot{it.playback}.take(10)).filter{it.verified}else emptyList()
-            val unique=(usable+fallback).distinctBy{it.finalUrl?:it.url}
+            val unique=(usable+fallback).distinctBy{(it.finalUrl?:it.url) to it.height}
             candidates=unique+primary.filterNot{it.verified}.take(2)
         }finally{detecting=false}
     }}}}
     BackHandler(url.isNotEmpty()){if(!browser.back())browser.home()}
     Column(Modifier.fillMaxSize()) {
-        Surface(color=MaterialTheme.colorScheme.surface.copy(alpha=0.94f),tonalElevation=2.dp) {
+        Surface(color=MaterialTheme.colorScheme.surfaceContainer,contentColor=MaterialTheme.colorScheme.onSurface) {
             Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal=5.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)) {
                 IconButton(onClick={browser.home()},modifier=Modifier.size(36.dp).semantics{contentDescription="Home"}){Text("⌂",style=MaterialTheme.typography.headlineSmall)}
-                GlassPanel(Modifier.weight(1f).height(42.dp),18){
+                GlassPanel(Modifier.weight(1f).height(42.dp),16){
                     Row(Modifier.fillMaxSize().padding(start=10.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
                         BasicTextField(value=address,onValueChange={address=it},modifier=Modifier.weight(1f),singleLine=true,
                             textStyle=MaterialTheme.typography.bodyMedium.copy(color=MaterialTheme.colorScheme.onSurface),
@@ -297,7 +297,7 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
         if(url.isBlank()) {
             Box(Modifier.weight(1f).fillMaxWidth()){
                 Column(Modifier.align(Alignment.Center).padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    Text("Explore",color=MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.displaySmall)
+                    Text("Explore",color=MaterialTheme.colorScheme.onBackground,style=MaterialTheme.typography.headlineLarge)
                     Text("Search or enter a web address",color=MaterialTheme.colorScheme.onSurfaceVariant)
                     if(browser.saved("bookmarks").isNotEmpty())OutlinedButton(onClick={dialog="Bookmarks"}){Text("Bookmarks")}
                     if(validatedUrl(address)!=null)Button(onClick={onDownload(address)}){Text("Download entered link")}
@@ -337,8 +337,8 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
             dismissButton={TextButton(onClick={browser.detectedDownload=""}){Text("Cancel")}})
     }
     if(dialog.isNotEmpty()) {
-        ModalBottomSheet(onDismissRequest={dialog=""}) {
-            Column(Modifier.fillMaxWidth().heightIn(max=520.dp).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        ModalBottomSheet(onDismissRequest={dialog=""},containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.onSurface) {
+            Column(Modifier.fillMaxWidth().heightIn(max=620.dp).padding(horizontal=14.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(dialog,style=MaterialTheme.typography.headlineSmall)
                 when(dialog) {
                     "Tabs" -> {
@@ -381,9 +381,9 @@ private fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->U
     val enriched=item
     var selected by remember(enriched.url){mutableStateOf<MediaVariant?>(null)}
     val quality=selected?:enriched.variants.firstOrNull()
-    val format=when(enriched.kind){"HLS"->"M3U8";"DASH"->"MPD";else ->mediaSuffix(enriched.finalUrl?:enriched.url).uppercase().ifBlank{enriched.mime?.substringAfter('/')?.uppercase()?:enriched.kind}}
-    GlassPanel(Modifier.fillMaxWidth(),22){
-        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+    val format=displayMediaFormat(enriched)
+    GlassPanel(Modifier.fillMaxWidth(),18){
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
                 if(enriched.thumbnail!=null) AsyncImage(model=enriched.thumbnail,contentDescription="Media thumbnail",
                     modifier=Modifier.width(106.dp).height(72.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
@@ -393,12 +393,14 @@ private fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->U
                 }
                 Column(Modifier.weight(1f)) {
                     Text(enriched.title.ifBlank{Uri.parse(enriched.url).lastPathSegment?:enriched.kind},style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    Text("${enriched.kind} · $format",style=MaterialTheme.typography.labelMedium)
-                    Text(if(enriched.live)"Live stream" else "Duration: ${formatDuration(enriched.duration)}",style=MaterialTheme.typography.bodySmall)
+                    Text(listOfNotNull(format,enriched.height?.let{"${it}p"},
+                        if(enriched.live)"Live" else enriched.duration?.let{formatDuration(it)}).joinToString(" · "),
+                        style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                    Text(if(enriched.playback)"Player source" else "Network source",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text(if(enriched.height!=null)"${enriched.height}p" else "Resolution unknown",style=MaterialTheme.typography.bodySmall)
+                Text(if(enriched.height!=null&&enriched.width!=null)"${enriched.width} × ${enriched.height}" else if(enriched.height!=null)"${enriched.height}p" else "Resolution unknown",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(when{
                     enriched.bytes!=null -> Formatter.formatShortFileSize(context,enriched.bytes!!)
                     enriched.estimatedBytes!=null -> "≈ "+Formatter.formatShortFileSize(context,enriched.estimatedBytes!!)
@@ -421,9 +423,9 @@ private fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->U
                     }
                 }
             }
-            Text(enriched.url,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+            Text(enriched.url,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(enriched.verified && !enriched.isProtected && enriched.mime?.startsWith("text/html")!=true && enriched.kind in listOf("Video","Audio","HLS","DASH")) {
-                OutlinedButton(onClick={onPreview(enriched)},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
+                OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null)enriched.copy(url=quality.url) else enriched)},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
             }
             when {
                 !enriched.verified -> Text("Unavailable: "+(enriched.failure?:"Media response could not be verified"),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
@@ -438,3 +440,4 @@ private fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->U
         }
     }
 }
+

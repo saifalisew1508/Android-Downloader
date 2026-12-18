@@ -48,3 +48,10 @@ Compact edge-to-edge browser toolbar, draggable media discovery button, site-spe
 ## 0.6.0 — playback-first media discovery
 
 The browser samples the primary HTML media element's currentSrc and actual loaded dimensions/duration; previously observed playback URLs remain available until navigation. Network discovery is limited to media MIME hints, video formats and range candidates. Results are validated with bounded HTTP range responses and manifest parsing before enabling download. When actual player URLs verify successfully, unrelated background requests are omitted. Unavailable player sources display a real error instead of an enabled download action. Browser user-agent and origin-only referrer may be forwarded for public requests; cookies, authorization tokens and DRM credentials are not replayed. Direct download and preview share that request context. Native WebView cannot guarantee access to all embedded or protected sources.
+
+
+## 0.7.0 — Study-style frosted interface and media verification
+
+Uses the Portfolio Study page's neutral light/dark palette, single translucent surfaces and subtle borders. Removes the gradient backdrop and optical shader, including the previous liquid-glass switch. These native surfaces simulate frost over a solid backdrop rather than blurring webpage pixels.
+
+Media detection still prioritizes the actual loaded player URL and remembers observed qualities. Verified direct MP4 files with a complete movie header in the first 128 KiB now expose duration and video dimensions even without DOM metadata; standalone fragments are rejected. Media labels use response MIME rather than redirect suffix. Metadata outside the bounded prefix, unsupported formats, or missing posters remain unknown. No site-specific extractor, authentication or access-control bypass is provided.

@@ -72,3 +72,23 @@ fun formatDuration(seconds:Double?):String {
     return if(n>=3600)String.format(Locale.ROOT,"%d:%02d:%02d",n/3600,n/60%60,n%60)
         else String.format(Locale.ROOT,"%d:%02d",n/60,n%60)
 }
+
+
+
+// Prefer a validated response MIME over unreliable URL suffixes (including redirect endpoints).
+fun displayMediaFormat(item:MediaLinkResult):String = when(item.kind) {
+    "HLS" -> "M3U8"
+    "DASH" -> "MPD"
+    else -> when (val mime=item.mime?.substringBefore(';')?.lowercase(Locale.ROOT)) {
+        "video/mp4" -> "MP4"
+        "audio/mp4" -> "M4A"
+        "video/webm","audio/webm" -> "WEBM"
+        "audio/mpeg" -> "MP3"
+        "video/quicktime" -> "MOV"
+        "video/x-matroska" -> "MKV"
+        "video/x-msvideo" -> "AVI"
+        "audio/wav","audio/x-wav" -> "WAV"
+        else -> mime?.substringAfter('/')?.uppercase(Locale.ROOT)
+            ?: mediaSuffix(item.url).uppercase(Locale.ROOT).ifBlank{item.kind}
+    }
+}

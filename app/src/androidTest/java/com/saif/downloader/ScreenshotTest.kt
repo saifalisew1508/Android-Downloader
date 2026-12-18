@@ -33,6 +33,28 @@ class ScreenshotTest {
         if(root is android.view.ViewGroup)for(i in 0 until root.childCount){webView(root.getChildAt(i))?.let{return it}}
         return null
     }
+    private fun js(expression:String):String? {
+        val answer=java.util.concurrent.atomic.AtomicReference<String?>()
+        val done=java.util.concurrent.CountDownLatch(1)
+        compose.runOnUiThread {
+            val view=webView(compose.activity.window.decorView)
+            if(view==null)done.countDown()
+            else view.evaluateJavascript(expression){answer.set(it);done.countDown()}
+        }
+        check(done.await(5,java.util.concurrent.TimeUnit.SECONDS)){"WebView JS callback timed out"}
+        return answer.get()
+    }
+    private fun waitForQuality(filename:String) {
+        val deadline=SystemClock.elapsedRealtime()+20000
+        while(SystemClock.elapsedRealtime()<deadline){
+            if(js("(()=>{const v=document.querySelector('video');return !!v&&v.readyState>=1&&v.currentSrc.endsWith('$filename')})()")=="true"){
+                SystemClock.sleep(2000)
+                return
+            }
+            SystemClock.sleep(500)
+        }
+        error("Local test video did not load: $filename")
+    }
     @Test fun captureActualApp(){
         compose.onNodeWithContentDescription("Browser menu").performClick()
         tap("Settings")
@@ -51,11 +73,14 @@ class ScreenshotTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("http://127.0.0.1:8765/index.html")
         tap("Go")
         compose.waitUntil(15000){compose.onAllNodesWithContentDescription("Find media").fetchSemanticsNodes().isNotEmpty()}
-        // Allow the local fixture's HTML and video metadata to initialize.
-        SystemClock.sleep(5000)
-        // Simulate a quality switch on the local fixture only; the first source must remain in history.
-        compose.runOnUiThread { webView(compose.activity.window.decorView)?.evaluateJavascript("document.querySelector(\'video\').src=\'/sample720.mp4\';document.querySelector(\'video\').load();",null) ?: error("Browser WebView not found") }
-        SystemClock.sleep(5000)
+        waitForQuality("sample.mp4")
+        // Confirm the first source, then switch the real player's URL.
+        compose.onNodeWithContentDescription("Find media").performClick()
+        compose.waitUntil(25000){compose.onAllNodesWithText("1 verified media sources").fetchSemanticsNodes().isNotEmpty()}
+        instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        compose.waitForIdle()
+        js("(()=>{const v=document.querySelector('video');v.src='/sample720.mp4';v.load();return true})()")
+        waitForQuality("sample720.mp4")
         compose.onNodeWithContentDescription("Find media").performClick()
         compose.waitUntil(30000){compose.onAllNodesWithText("2 verified media sources").fetchSemanticsNodes().isNotEmpty()}
         compose.onAllNodesWithText("Preview media").onFirst().assertExists()
@@ -63,3 +88,4 @@ class ScreenshotTest {
         shot("06-media-results")
     }
 }
+

@@ -18,7 +18,7 @@ object MediaProbe {
             c.requestMethod=method
             c.setRequestProperty("Accept-Encoding","identity")
             request.headers().forEach{(name,value)->c.setRequestProperty(name,value)}
-            if(range)c.setRequestProperty("Range","bytes=0-4095")
+            if(range)c.setRequestProperty("Range","bytes=0-131071")
             try {
                 val code=c.responseCode
                 if(code in 300..399) {
@@ -83,7 +83,7 @@ object MediaProbe {
             try{
                 if(c.responseCode !in listOf(200,206))return item.copy(failure="HTTP ${c.responseCode}")
                 val type=c.contentType?.substringBefore(';')?.trim()
-                val data=ByteArray(4096)
+                val data=ByteArray(128*1024)
                 var n=0
                 c.inputStream.use{input->
                     while(n<data.size){val read=input.read(data,n,data.size-n);if(read<=0)break;n+=read}
@@ -92,9 +92,16 @@ object MediaProbe {
                 val signature=detectSignature(data,n)
                 if(signature=="text/html"||type?.startsWith("text/html",true)==true)return item.copy(failure="Source returned HTML instead of video")
                 val mime=signature?:type
+                val mp4=if(mime=="video/mp4"||mime=="audio/mp4"||mediaSuffix(item.url)=="mp4")readMp4Header(data,n) else null
+                if(mp4?.fragment==true)return item.copy(failure="Media segment or initialization data, not a standalone file")
+                if(type?.startsWith("application/json",true)==true)return item.copy(failure="Source returned JSON instead of media")
+                if(!item.playback&&mime=="video/mp4"&&signature!="video/mp4"&&mp4?.duration==null)
+                    return item.copy(failure="No standalone MP4 header")
                 val kind=mimeKind(mime)?:return item.copy(failure="Response is not a recognized media file")
                 val size=if(c.responseCode==206)lengthFromRange(c.getHeaderField("Content-Range"))else c.contentLengthLong.takeIf{it>0}
-                result=item.copy(kind=kind,mime=mime,bytes=size,verified=kind in listOf("Video","Audio"),finalUrl=c.url.toString(),failure=null)
+                result=item.copy(kind=kind,mime=mime,bytes=size,
+                    duration=item.duration?:mp4?.duration,width=item.width?:mp4?.width,height=item.height?:mp4?.height,
+                    verified=kind in listOf("Video","Audio"),finalUrl=c.url.toString(),failure=null)
             }finally{c.disconnect()}
             if(result.kind in listOf("HLS","DASH")){
                 val raw=manifest(result.finalUrl?:result.url,item.request)
@@ -140,3 +147,4 @@ object MediaProbe {
         return if(valid)MediaLinkResult(base,"DASH",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true)else null
     }
 }
+

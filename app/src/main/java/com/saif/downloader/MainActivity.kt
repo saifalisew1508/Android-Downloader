@@ -9,9 +9,6 @@ import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,7 +38,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings = remember { AppSettings(this) }
             var theme by remember { mutableStateOf(settings.theme) }
-            var liquid by remember { mutableStateOf(settings.liquid) }
             var page by rememberSaveable { mutableStateOf("Browser") }
             var pendingDownload by rememberSaveable { mutableStateOf("") }
             val browser = remember { BrowserSession(this, settings) }
@@ -57,9 +53,31 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(incoming) {
                 if (incoming.isNotBlank()) { pendingDownload = incoming; incoming = ""; page = "Downloads" }
             }
-            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFFB8D9FF), onSurface = Color(0xFFF0F6FF))
-                else lightColorScheme(primary = Color(0xFF1956A7), onSurface = Color(0xFF142C48))) {
-                GlassScene(dark,liquid) {
+            SideEffect {
+                androidx.core.view.WindowCompat.getInsetsController(window,window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            MaterialTheme(colorScheme = if (dark) darkColorScheme(
+                background=Color(0xFF171C24),onBackground=Color(0xFFE5E9EF),
+                surface=Color(0xFF20252D),onSurface=Color(0xFFE5E9EF),
+                surfaceVariant=Color(0xFF303844),onSurfaceVariant=Color(0xFFAEB8C6),
+                primary=Color(0xFFA2B8DC),onPrimary=Color(0xFF172536),
+                primaryContainer=Color(0xFF37485F),onPrimaryContainer=Color(0xFFE5E9EF),
+                secondaryContainer=Color(0xFF303F52),onSecondaryContainer=Color(0xFFE5E9EF),
+                outline=Color(0xFF687589),outlineVariant=Color(0xFF3C4654),
+                surfaceContainer=Color(0xFF252B35),surfaceContainerHigh=Color(0xFF2D343F))
+                else lightColorScheme(
+                background=Color(0xFFE9EDF1),onBackground=Color(0xFF26303D),
+                surface=Color(0xFFFCFBF7),onSurface=Color(0xFF26303D),
+                surfaceVariant=Color(0xFFE1E7ED),onSurfaceVariant=Color(0xFF566476),
+                primary=Color(0xFF45678F),onPrimary=Color.White,
+                primaryContainer=Color(0xFFD9E4F0),onPrimaryContainer=Color(0xFF26303D),
+                secondaryContainer=Color(0xFFDCE5EE),onSecondaryContainer=Color(0xFF26303D),
+                outline=Color(0xFF738194),outlineVariant=Color(0xFFC8D0D8),
+                surfaceContainer=Color(0xFFF3F5F7),surfaceContainerHigh=Color(0xFFE9EDF1))) {
+                GlassScene(dark) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                         if(page!="Browser") Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),
                             verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
@@ -71,8 +89,7 @@ class MainActivity : ComponentActivity() {
                                 "Browser" -> BrowserPanel(browser,onDownload={queue(it)},onStream={link,title,request->queue(link,title,request)},onSettings={page="Settings"},onVerifiedDownload={media->queue(media.url,direct=media)})
                                 "Downloads" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,pendingDownload,{pendingDownload=""},false)}
                                 "Files" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,"",{},true)}
-                                else -> Box(Modifier.padding(horizontal=12.dp)){SettingsPanel(settings,theme,liquid,
-                                    onTheme={theme=it;settings.theme=it},onLiquid={liquid=it;settings.liquid=it})}
+                                else -> Box(Modifier.padding(horizontal=12.dp)){SettingsPanel(settings,theme,onTheme={theme=it;settings.theme=it})}
                             }
                         }
                         Spacer(Modifier.height(4.dp))
@@ -80,10 +97,9 @@ class MainActivity : ComponentActivity() {
                             Row(Modifier.fillMaxWidth().padding(2.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
                                 listOf("Browser","Downloads","Files").forEach { tab ->
                                     val selected = page==tab
-                                    val scale by animateFloatAsState(if(selected) 1.04f else 1f, spring(dampingRatio=0.55f,stiffness=320f),label="navigation")
-                                    TextButton(onClick={page=tab},contentPadding=PaddingValues(vertical=4.dp),modifier=Modifier.weight(1f).height(54.dp).graphicsLayer{scaleX=scale;scaleY=scale},
-                                        colors=ButtonDefaults.textButtonColors(containerColor=if(selected)
-                                            MaterialTheme.colorScheme.primary.copy(alpha=0.19f) else Color.Transparent)) {
+                                    TextButton(onClick={page=tab},contentPadding=PaddingValues(vertical=4.dp),modifier=Modifier.weight(1f).height(54.dp),
+                                        colors=ButtonDefaults.textButtonColors(contentColor=if(selected)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,containerColor=if(selected)
+                                            MaterialTheme.colorScheme.primaryContainer else Color.Transparent)) {
                                         Column(horizontalAlignment=Alignment.CenterHorizontally) {
                                             Text(when(tab) { "Browser" -> "◎"; "Downloads" -> "↓"; else -> "▣" },
                                                 style=MaterialTheme.typography.titleLarge)
@@ -251,3 +267,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
