@@ -1,0 +1,193 @@
+package com.saif.downloader
+
+import android.content.Intent
+import android.os.Bundle
+import android.text.format.Formatter
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    private var incoming by mutableStateOf("")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        accept(intent)
+        val engine = DownloadEngine(this)
+        setContent {
+            val dark = isSystemInDarkTheme()
+            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFFAFC3FF))
+                else lightColorScheme(primary = Color(0xFF2459D8))) {
+                Downloads(engine, incoming) { incoming = "" }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); accept(intent) }
+
+    private fun accept(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            incoming = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(text)?.value ?: text
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun Downloads(engine: DownloadEngine, shared: String, consumed: () -> Unit) {
+        var url by rememberSaveable { mutableStateOf("") }
+        var statusFilter by rememberSaveable { mutableStateOf("All") }
+        var kindFilter by rememberSaveable { mutableStateOf("All types") }
+        var transfers by remember { mutableStateOf(emptyList<Transfer>()) }
+        var deleting by remember { mutableStateOf<Transfer?>(null) }
+        var submitting by remember { mutableStateOf(false) }
+        val snack = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        val clipboard = LocalClipboardManager.current
+
+        suspend fun refresh() {
+            transfers = withContext(Dispatchers.IO) { engine.list() }
+        }
+        LaunchedEffect(shared) { if (shared.isNotBlank()) { url = shared; consumed() } }
+        LaunchedEffect(engine) {
+            while (true) {
+                try { refresh() } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+                delay(1000)
+            }
+        }
+        fun download(value: String, clear: Boolean = false) {
+            if (submitting) return
+            submitting = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { engine.enqueue(value) }
+                    if (clear) url = ""
+                    refresh()
+                    snack.showSnackbar("Download queued")
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    snack.showSnackbar(e.message ?: "Could not start download")
+                } finally { submitting = false }
+            }
+        }
+        val filtered = transfers.filter { entry ->
+            (when (statusFilter) {
+                "Active" -> entry.active
+                "Completed" -> entry.complete
+                "Failed" -> entry.failed
+                else -> true
+            }) && (kindFilter == "All types" || kindFilter == entry.kind.label)
+        }
+
+        Scaffold(
+            topBar = { TopAppBar(title = { Text("Downloader") }) },
+            snackbarHost = { SnackbarHost(snack) }
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("New download", style = MaterialTheme.typography.headlineSmall)
+                        OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true,
+                            label = { Text("File or media URL") },
+                            modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { url = clipboard.getText()?.text.orEmpty() }) { Text("Paste link") }
+                            Button(onClick = { download(url, true) }, enabled = !submitting && url.isNotBlank(),
+                                modifier = Modifier.weight(1f)) { Text("Download") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Downloads", style = MaterialTheme.typography.titleLarge)
+                    Text("${transfers.count { it.active }} active", style = MaterialTheme.typography.labelLarge)
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("All", "Active", "Completed", "Failed")) { name ->
+                        FilterChip(selected = statusFilter == name, onClick = { statusFilter = name }, label = { Text(name) })
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("All types") + MediaKind.entries.map { it.label }) { name ->
+                        FilterChip(selected = kindFilter == name, onClick = { kindFilter = name }, label = { Text(name) })
+                    }
+                }
+                if (filtered.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("No downloads here", style = MaterialTheme.typography.titleMedium)
+                            if (transfers.isEmpty()) Text("Paste a direct file link to get started.", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                } else {
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(filtered, key = { it.id }) { entry ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text("${entry.kind.label} · ${entry.label}", style = MaterialTheme.typography.labelMedium)
+                                    if (entry.active) {
+                                        val progress = entry.progress
+                                        if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                        else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                                    }
+                                    val size = Formatter.formatShortFileSize(this@MainActivity, entry.bytes.coerceAtLeast(0))
+                                    Text(if (entry.total > 0) "$size / ${Formatter.formatShortFileSize(this@MainActivity, entry.total)}" else size,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (entry.complete) TextButton(onClick = {
+                                            try { engine.open(entry.id) } catch (_: Exception) {
+                                                scope.launch { snack.showSnackbar("No compatible app or file unavailable") }
+                                            }
+                                        }) { Text("Open") }
+                                        if (entry.failed) TextButton(enabled = !submitting, onClick = { download(entry.url) }) { Text("Retry") }
+                                        TextButton(onClick = { deleting = entry }) { Text(if (entry.active) "Cancel" else "Delete") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        deleting?.let { entry ->
+            AlertDialog(onDismissRequest = { deleting = null },
+                title = { Text(if (entry.active) "Cancel download?" else "Delete download?") },
+                text = { Text("This removes the download and any associated downloaded file.") },
+                confirmButton = { TextButton(onClick = {
+                    deleting = null
+                    scope.launch {
+                        try { withContext(Dispatchers.IO) { engine.remove(entry.id) }; refresh() }
+                        catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            snack.showSnackbar("Could not remove download")
+                        }
+                    }
+                }) { Text("Remove") } },
+                dismissButton = { TextButton(onClick = { deleting = null }) { Text("Keep") } })
+        }
+    }
+}
