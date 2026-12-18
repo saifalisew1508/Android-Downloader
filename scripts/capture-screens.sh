@@ -30,7 +30,12 @@ server=$!
 adb reverse tcp:8765 tcp:8765
 adb shell settings put system system_locales en-US || true
 adb shell input keyevent 82
-gradle :app:connectedDebugAndroidTest --no-daemon
+gradle :app:assembleDebugAndroidTest --no-daemon
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -r com.saif.downloader.test/androidx.test.runner.AndroidJUnitRunner | tee screenshots/instrumentation.log
+# Manual ADB instrumentation keeps the target app installed until screenshot collection.
+grep -q 'OK (1 test)' screenshots/instrumentation.log
 collect
 trap - EXIT
 test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 6

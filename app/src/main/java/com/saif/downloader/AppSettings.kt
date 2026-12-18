@@ -22,6 +22,9 @@ class AppSettings(context: Context) {
     var wifiOnly: Boolean
         get()=prefs.getBoolean("wifi_only",false)
         set(value){prefs.edit().putBoolean("wifi_only",value).apply()}
+    var adBlock:Boolean
+        get()=prefs.getBoolean("ad_block",true)
+        set(value){prefs.edit().putBoolean("ad_block",value).apply()}
     var historyEnabled: Boolean
         get()=prefs.getBoolean("history_enabled",true)
         set(value){prefs.edit().putBoolean("history_enabled",value).apply()}
@@ -37,6 +40,10 @@ fun SettingsPanel(settings: AppSettings, theme:String, liquid:Boolean, onTheme:(
     var wifi by remember { mutableStateOf(settings.wifiOnly) }
     var history by remember { mutableStateOf(settings.historyEnabled) }
     var cookies by remember { mutableStateOf(settings.cookies) }
+    val context=androidx.compose.ui.platform.LocalContext.current
+    var adBlock by remember{mutableStateOf(settings.adBlock)}
+    var domain by remember{mutableStateOf("")}
+    var custom by remember{mutableStateOf(settings.values("ad_custom"))}
     var notice by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         GlassPanel(Modifier.fillMaxWidth()) {
@@ -60,10 +67,21 @@ fun SettingsPanel(settings: AppSettings, theme:String, liquid:Boolean, onTheme:(
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Browser privacy",style=MaterialTheme.typography.titleLarge)
+                PreferenceRow("Block website ads","Blocks known third-party advertising hosts",adBlock,{adBlock=it;settings.adBlock=it})
+                OutlinedTextField(domain,{domain=it},label={Text("Custom blocked domain")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                TextButton(onClick={val h=AdBlock.host(if(domain.contains("://"))domain else "https://"+domain);if(h.isNotBlank()){custom=(custom+h).distinct();settings.save("ad_custom",custom);domain=""}},enabled=domain.isNotBlank()){Text("Add domain")}
+                custom.forEach{h->Row(verticalAlignment=Alignment.CenterVertically){Text(h,Modifier.weight(1f));TextButton(onClick={custom=custom-h;settings.save("ad_custom",custom)}){Text("Remove")}}}
+                HorizontalDivider()
                 PreferenceRow("Save browsing history","Keep recently visited web addresses",history,{history=it;settings.historyEnabled=it})
                 PreferenceRow("Allow cookies","Websites may use cookies",cookies,{cookies=it;settings.cookies=it})
                 TextButton(onClick={settings.save("history",emptyList());notice="Browsing history cleared"}) {Text("Clear browsing history")}
                 TextButton(onClick={CookieManager.getInstance().removeAllCookies { notice="Cookies cleared" };CookieManager.getInstance().flush()}) {Text("Clear cookies")}
+                HorizontalDivider()
+                Text("VPN",style=MaterialTheme.typography.titleMedium)
+                val connectivity=context.getSystemService(android.net.ConnectivityManager::class.java)
+                val vpn=runCatching{connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true}.getOrDefault(false)
+                Text(if(vpn)"System VPN active" else "System VPN not detected",style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS))}.onFailure{notice="VPN settings unavailable"}}){Text("Open Android VPN settings")}
                 if(notice.isNotEmpty()) Text(notice,style=MaterialTheme.typography.bodySmall)
             }
         }

@@ -83,7 +83,7 @@ object MediaProbe {
                     live=child?.live==true
                 }
                 val bandwidth=meta.variants.mapNotNull{it.bandwidth}.maxOrNull()
-                result=result.copy(bytes=null,duration=duration,variants=meta.variants,isProtected=isProtected,live=live,
+                result=result.copy(bytes=null,duration=duration,variants=meta.variants,isProtected=isProtected,live=live,requiresMuxer=meta.requiresMuxer,
                     estimatedBytes=if(duration!=null&&bandwidth!=null&&!live)(duration*bandwidth/8.0).toLong().takeIf{it>0} else null)
             } else result=result.copy(bytes=null)
         }

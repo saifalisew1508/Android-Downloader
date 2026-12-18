@@ -10,7 +10,7 @@ data class MediaLinkResult(
     val duration:Double?=null,val width:Int?=null,val height:Int?=null,val bytes:Long?=null,
     val mime:String?=null,val variants:List<MediaVariant> = emptyList(),
     val isProtected:Boolean=false,val live:Boolean=false,val verified:Boolean=false,
-    val estimatedBytes:Long?=null
+    val estimatedBytes:Long?=null,val requiresMuxer:Boolean=false
 )
 
 private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv",
@@ -46,9 +46,9 @@ fun parseHls(text:String,base:String):MediaLinkResult? {
     }
     val duration=lines.mapNotNull{if(it.startsWith("#EXTINF:"))it.substringAfter(':').substringBefore(',').toDoubleOrNull() else null}
         .sum().takeIf{it>0 && it.isFinite()}
-    val isProtected=lines.any{it.startsWith("#EXT-X-KEY:") && !it.contains("METHOD=NONE")}
+    val isProtected=lines.any{(it.startsWith("#EXT-X-KEY:")||it.startsWith("#EXT-X-SESSION-KEY:")) && !it.contains("METHOD=NONE")}
     val live=variants.isEmpty() && lines.none{it=="#EXT-X-ENDLIST"}
-    return MediaLinkResult(base,"HLS",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true)
+    return MediaLinkResult(base,"HLS",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true,requiresMuxer=lines.any{it.startsWith("#EXT-X-MEDIA:")&&it.contains("TYPE=AUDIO")})
 }
 fun isoDuration(value:String?):Double?=runCatching{Duration.parse(value.orEmpty()).toMillis()/1000.0}.getOrNull()?.takeIf{it>0}
 fun formatDuration(seconds:Double?):String {

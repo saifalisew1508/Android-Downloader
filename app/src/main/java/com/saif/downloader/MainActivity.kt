@@ -1,6 +1,8 @@
 package com.saif.downloader
 
 import android.content.Intent
+import android.widget.Toast
+import androidx.compose.material3.Surface
 import androidx.activity.compose.BackHandler
 import android.os.Bundle
 import android.text.format.Formatter
@@ -43,6 +45,13 @@ class MainActivity : ComponentActivity() {
             var page by rememberSaveable { mutableStateOf("Browser") }
             var pendingDownload by rememberSaveable { mutableStateOf("") }
             val browser = remember { BrowserSession(this, settings) }
+            val appScope=rememberCoroutineScope()
+            fun queue(link:String,title:String?=null){
+                appScope.launch {
+                    try {withContext(Dispatchers.IO){if(title!=null)engine.enqueueStream(link,title)else engine.enqueue(link)}; page="Downloads"}
+                    catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,e.message?:"Download could not start",Toast.LENGTH_LONG).show()}
+                }
+            }
             DisposableEffect(browser) { onDispose { browser.close() } }
             val dark = when(theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
             LaunchedEffect(incoming) {
@@ -51,28 +60,28 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFFB8D9FF), onSurface = Color(0xFFF0F6FF))
                 else lightColorScheme(primary = Color(0xFF1956A7), onSurface = Color(0xFF142C48))) {
                 GlassScene(dark,liquid) {
-                    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal=12.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=10.dp),
+                    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                        if(page!="Browser") Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),
                             verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
-                            Text(if(page=="Browser") "Downloader" else page,style=MaterialTheme.typography.headlineSmall)
-                            TextButton(onClick={page="Settings"}) { Text("Settings") }
+                            Text(page,color=MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.headlineSmall)
+                            if(page!="Settings") TextButton(onClick={page="Settings"}) { Text("Settings") }
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when(page) {
-                                "Browser" -> BrowserPanel(browser, onDownload={ pendingDownload=it; page="Downloads" })
-                                "Downloads" -> Downloads(engine,pendingDownload,{pendingDownload=""},false)
-                                "Files" -> Downloads(engine,"",{},true)
-                                else -> SettingsPanel(settings,theme,liquid,
-                                    onTheme={theme=it;settings.theme=it},onLiquid={liquid=it;settings.liquid=it})
+                                "Browser" -> BrowserPanel(browser,onDownload={queue(it)},onStream={link,title->queue(link,title)},onSettings={page="Settings"})
+                                "Downloads" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,pendingDownload,{pendingDownload=""},false)}
+                                "Files" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,"",{},true)}
+                                else -> Box(Modifier.padding(horizontal=12.dp)){SettingsPanel(settings,theme,liquid,
+                                    onTheme={theme=it;settings.theme=it},onLiquid={liquid=it;settings.liquid=it})}
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        GlassPanel(Modifier.fillMaxWidth(),32) {
-                            Row(Modifier.fillMaxWidth().padding(6.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                        Spacer(Modifier.height(4.dp))
+                        GlassPanel(Modifier.fillMaxWidth().padding(horizontal=8.dp),24) {
+                            Row(Modifier.fillMaxWidth().padding(2.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
                                 listOf("Browser","Downloads","Files").forEach { tab ->
                                     val selected = page==tab
                                     val scale by animateFloatAsState(if(selected) 1.04f else 1f, spring(dampingRatio=0.55f,stiffness=320f),label="navigation")
-                                    TextButton(onClick={page=tab},modifier=Modifier.weight(1f).graphicsLayer{scaleX=scale;scaleY=scale},
+                                    TextButton(onClick={page=tab},contentPadding=PaddingValues(vertical=4.dp),modifier=Modifier.weight(1f).height(54.dp).graphicsLayer{scaleX=scale;scaleY=scale},
                                         colors=ButtonDefaults.textButtonColors(containerColor=if(selected)
                                             MaterialTheme.colorScheme.primary.copy(alpha=0.19f) else Color.Transparent)) {
                                         Column(horizontalAlignment=Alignment.CenterHorizontally) {
@@ -84,7 +93,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(3.dp))
                     }
                 }
             }
@@ -126,12 +135,12 @@ class MainActivity : ComponentActivity() {
                 delay(1000)
             }
         }
-        fun download(value: String, clear: Boolean = false) {
+        fun download(value: String, clear: Boolean = false, streamTitle:String?=null) {
             if (submitting) return
             submitting = true
             scope.launch {
                 try {
-                    withContext(Dispatchers.IO) { engine.enqueue(value) }
+                    withContext(Dispatchers.IO) { if(streamTitle!=null)engine.enqueueStream(value,streamTitle)else engine.enqueue(value) }
                     if (clear) url = ""
                     refresh()
                     snack.showSnackbar("Download queued")
@@ -214,7 +223,7 @@ class MainActivity : ComponentActivity() {
                                                 scope.launch { snack.showSnackbar("No compatible app or file unavailable") }
                                             }
                                         }) { Text("Open") }
-                                        if (entry.failed) TextButton(enabled = !submitting, onClick = { download(entry.url) }) { Text("Retry") }
+                                        if (entry.failed) TextButton(enabled = !submitting, onClick = { download(entry.url,streamTitle=if(entry.stream)entry.name else null) }) { Text("Retry") }
                                         TextButton(onClick = { deleting = entry }) { Text(if (entry.active) "Cancel" else "Delete") }
                                     }
                                 }

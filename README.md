@@ -40,3 +40,7 @@ The browser combines DOM media tags, Open Graph, VideoObject JSON-LD, same-origi
 Media previews use the open-source AndroidX Media3 player (progressive media and clear HLS/DASH playback); variant cards show estimated per-quality sizes if duration and bitrate are known. Streaming downloads and conversion are not implemented. No proprietary downloader source code is used.
 
 Every successful Android Build attempts six actual emulator screenshots through an instrumentation test: light browser, transfers, files, settings, dark browser, and media results from a locally generated five-second video fixture. The APK and PNG screenshot archive are separate Actions artifacts. A failed screenshot test fails CI while preserving the APK and partial screenshots, if available.
+
+## 0.5.0
+
+Compact edge-to-edge browser toolbar, draggable media discovery button, site-specific third-party hostname ad blocker and custom domains. VPN settings/status integrate with Android's system VPN, not an embedded provider. WebView does not support Firefox/uBlock extension installation. Clear single-track VOD HLS quality selection queues a foreground WorkManager job, exporting muxed MPEG-TS or simple fragmented MP4 into Downloads. Separate-track DASH/HLS, encrypted streams, live streams, discontinuities, byte ranges and conversion/remuxing are not supported. Downloaded streams appear alongside direct downloads.

@@ -19,6 +19,19 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -50,12 +63,16 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     var detectedDownload by mutableStateOf("")
     private var closed=false
     private val observed=ConcurrentHashMap<Int,MutableSet<String>>()
+    fun mediaCount():Int=observed[current]?.let{set->synchronized(set){set.count{mediaFormat(it) in listOf("Video","Audio","HLS","DASH")}}}?:0
+    fun adAllowed():Boolean=settings.values("ad_exceptions").contains(AdBlock.host(url))
+    fun toggleSiteAds(){val host=AdBlock.host(url);if(host.isBlank())return;val list=settings.values("ad_exceptions");settings.save("ad_exceptions",if(host in list)list-host else list+host);reload()}
 
     init {CookieManager.getInstance().setAcceptCookie(settings.cookies)}
 
     fun getView():WebView = views.getOrPut(current) {
         val id=current
         val requests=java.util.Collections.synchronizedSet(linkedSetOf<String>())
+        val topHost=java.util.concurrent.atomic.AtomicReference("")
         observed[id]=requests
         WebView(context).apply {
             this.settings.javaScriptEnabled=true
@@ -72,9 +89,11 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                 }
                 override fun onPageStarted(view:WebView,url:String,favicon:Bitmap?){
                     requests.clear()
+                    topHost.set(AdBlock.host(url))
                 }
                 override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse? {
                     val link=request.url.toString()
+                    if(!request.isForMainFrame&&AdBlock.blocked(link,topHost.get(),this@BrowserSession.settings))return AdBlock.response()
                     if(request.method=="GET" && isMediaUrl(link)) synchronized(requests) {
                         if(requests.size<150)requests.add(link)
                     }
@@ -204,7 +223,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit) {
+fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(String,String)->Unit,onSettings:()->Unit) {
     var address by remember(browser.activeId,browser.url){mutableStateOf(browser.url)}
     var menu by remember {mutableStateOf(false)}
     var dialog by remember {mutableStateOf("")}
@@ -212,61 +231,79 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit) {
     var detecting by remember {mutableStateOf(false)}
     var preview by remember {mutableStateOf<MediaLinkResult?>(null)}
     val clipboard=LocalClipboardManager.current
+    val focus=androidx.compose.ui.platform.LocalFocusManager.current
     val url=browser.url
+    var mediaCount by remember {mutableIntStateOf(0)}
+    LaunchedEffect(url,browser.activeId){while(true){mediaCount=browser.mediaCount();delay(900)}}
+    fun detect(){if(!detecting){detecting=true;browser.detect{candidates=it;detecting=false;dialog="Media"}}}
     BackHandler(url.isNotEmpty()){if(!browser.back())browser.home()}
-    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        GlassPanel(Modifier.fillMaxWidth(),26) {
-            Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                    OutlinedTextField(address,{address=it},Modifier.weight(1f),singleLine=true,
-                        shape=RoundedCornerShape(22.dp),placeholder={Text("Search or enter URL")},
-                        keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Go),
-                        keyboardActions=androidx.compose.foundation.text.KeyboardActions(onGo={browser.navigate(address)}))
-                    FilledTonalButton(onClick={browser.navigate(address)},contentPadding=PaddingValues(horizontal=12.dp)){Text("Go")}
+    Column(Modifier.fillMaxSize()) {
+        Surface(color=MaterialTheme.colorScheme.surface.copy(alpha=0.94f),tonalElevation=2.dp) {
+            Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal=5.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                IconButton(onClick={browser.home()},modifier=Modifier.size(36.dp).semantics{contentDescription="Home"}){Text("⌂",style=MaterialTheme.typography.headlineSmall)}
+                GlassPanel(Modifier.weight(1f).height(42.dp),18){
+                    Row(Modifier.fillMaxSize().padding(start=10.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
+                        BasicTextField(value=address,onValueChange={address=it},modifier=Modifier.weight(1f),singleLine=true,
+                            textStyle=MaterialTheme.typography.bodyMedium.copy(color=MaterialTheme.colorScheme.onSurface),
+                            cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Go),
+                            keyboardActions=androidx.compose.foundation.text.KeyboardActions(onGo={focus.clearFocus();browser.navigate(address)}),
+                            decorationBox={inner->Box{if(address.isBlank())Text("Search or enter URL",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);inner()}})
+                        TextButton(onClick={if(address==url&&url.isNotBlank())browser.reload()else {focus.clearFocus();browser.navigate(address)}},modifier=Modifier.width(36.dp),contentPadding=PaddingValues(0.dp)){Text(if(address==url&&url.isNotBlank())"↻"else "Go")}
+                    }
                 }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                    TextButton(onClick={browser.home()}){Text("Home")}
-                    TextButton(onClick={browser.back()}){Text("‹",style=MaterialTheme.typography.titleLarge)}
-                    TextButton(onClick={browser.reload()}){Text("↻",style=MaterialTheme.typography.titleLarge)}
-                    TextButton(onClick={dialog="Tabs"}){Text("Tabs ${browser.count}")}
-                    Box {
-                        TextButton(onClick={menu=true}){Text("⋮",style=MaterialTheme.typography.titleLarge)}
-                        DropdownMenu(menu,{menu=false}) {
-                            DropdownMenuItem(text={Text("New tab")},onClick={browser.newTab();menu=false})
-                            DropdownMenuItem(text={Text("Forward")},onClick={browser.forward();menu=false})
-                            DropdownMenuItem(text={Text("Paste address")},onClick={address=clipboard.getText()?.text.orEmpty();menu=false})
-                            DropdownMenuItem(text={Text("Copy link")},onClick={clipboard.setText(androidx.compose.ui.text.AnnotatedString(url));menu=false})
-                            DropdownMenuItem(text={Text("Add bookmark")},onClick={browser.bookmark();menu=false})
-                            DropdownMenuItem(text={Text("Bookmarks")},onClick={dialog="Bookmarks";menu=false})
-                            DropdownMenuItem(text={Text("History")},onClick={dialog="History";menu=false})
-                            DropdownMenuItem(text={Text(if(browser.desktop)"Mobile site" else "Desktop site")},onClick={browser.toggleDesktop();menu=false})
-                        }
+                IconButton(onClick={browser.newTab()},modifier=Modifier.size(34.dp).semantics{contentDescription="New tab"}){Text("+",style=MaterialTheme.typography.headlineSmall)}
+                IconButton(onClick={dialog="Tabs"},modifier=Modifier.size(34.dp).semantics{contentDescription="Tabs"}){Text("${browser.count}",style=MaterialTheme.typography.titleMedium)}
+                Box {
+                    IconButton(onClick={menu=true},modifier=Modifier.size(32.dp).semantics{contentDescription="Browser menu"}){Text("⋮",style=MaterialTheme.typography.headlineSmall)}
+                    DropdownMenu(menu,{menu=false}) {
+                        DropdownMenuItem(text={Text("Back")},onClick={browser.back();menu=false})
+                        DropdownMenuItem(text={Text("Forward")},onClick={browser.forward();menu=false})
+                        DropdownMenuItem(text={Text("Paste address")},onClick={address=clipboard.getText()?.text.orEmpty();menu=false})
+                        DropdownMenuItem(text={Text("Copy link")},onClick={clipboard.setText(androidx.compose.ui.text.AnnotatedString(url));menu=false})
+                        DropdownMenuItem(text={Text("Add bookmark")},onClick={browser.bookmark();menu=false})
+                        DropdownMenuItem(text={Text("Bookmarks")},onClick={dialog="Bookmarks";menu=false})
+                        DropdownMenuItem(text={Text("History")},onClick={dialog="History";menu=false})
+                        DropdownMenuItem(text={Text(if(browser.desktop)"Mobile site" else "Desktop site")},onClick={browser.toggleDesktop();menu=false})
+                        if(url.isNotBlank())DropdownMenuItem(text={Text(if(browser.adAllowed())"Block ads on this site"else "Allow ads on this site")},onClick={browser.toggleSiteAds();menu=false})
+                        DropdownMenuItem(text={Text("Settings")},onClick={menu=false;onSettings()})
                     }
                 }
             }
         }
         if(url.isBlank()) {
-            GlassPanel(Modifier.weight(1f).fillMaxWidth(),32) {
-                Column(Modifier.align(Alignment.Center).padding(28.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                    Text("◎",style=MaterialTheme.typography.displayLarge)
-                    Text("Explore the web",style=MaterialTheme.typography.headlineSmall)
-                    Text("Open a site or enter a direct file link to find downloadable media.",style=MaterialTheme.typography.bodyMedium)
-                    Button(onClick={onDownload(address)},enabled=validatedUrl(address)!=null){Text("Download entered link")}
-                    if(browser.saved("bookmarks").isNotEmpty()) OutlinedButton(onClick={dialog="Bookmarks"}){Text("Open bookmarks")}
+            Box(Modifier.weight(1f).fillMaxWidth()){
+                Column(Modifier.align(Alignment.Center).padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    Text("Explore",color=MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.displaySmall)
+                    Text("Search or enter a web address",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(browser.saved("bookmarks").isNotEmpty())OutlinedButton(onClick={dialog="Bookmarks"}){Text("Bookmarks")}
+                    if(validatedUrl(address)!=null)Button(onClick={onDownload(address)}){Text("Download entered link")}
                 }
             }
         } else {
-            key(browser.activeId) {
-                AndroidView(factory={
-                    browser.getView().also {v->(v.parent as? ViewGroup)?.removeView(v)}
-                },modifier=Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(18.dp)))
-            }
-            GlassPanel(Modifier.fillMaxWidth(),30) {
-                Row(Modifier.fillMaxWidth().padding(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Button(onClick={detecting=true;browser.detect{candidates=it;detecting=false;dialog="Media"}},enabled=!detecting,modifier=Modifier.weight(1f)) {
-                        Text(if(detecting)"Scanning…" else "Find media")
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                key(browser.activeId) {
+                    AndroidView(factory={browser.getView().also{v->(v.parent as? ViewGroup)?.removeView(v)}},modifier=Modifier.fillMaxSize())
+                }
+                var fractionX by rememberSaveable{mutableFloatStateOf(0.96f)}
+                var fractionY by rememberSaveable{mutableFloatStateOf(0.88f)}
+                val density=LocalDensity.current
+                val maxX=with(density){(maxWidth-60.dp).coerceAtLeast(0.dp).toPx()}
+                val maxY=with(density){(maxHeight-60.dp).coerceAtLeast(0.dp).toPx()}
+                Box(Modifier.offset{IntOffset((fractionX*maxX).roundToInt(),(fractionY*maxY).roundToInt())}
+                    .size(60.dp).pointerInput(maxX,maxY){
+                        detectDragGestures{change,amount->
+                            change.consume()
+                            if(maxX>0)fractionX=(fractionX+amount.x/maxX).coerceIn(0f,1f)
+                            if(maxY>0)fractionY=(fractionY+amount.y/maxY).coerceIn(0f,1f)
+                        }
+                    }){
+                    FloatingActionButton(onClick={detect()},modifier=Modifier.size(56.dp).semantics{contentDescription="Find media"},
+                        shape=RoundedCornerShape(30.dp),containerColor=MaterialTheme.colorScheme.primary,contentColor=MaterialTheme.colorScheme.onPrimary){
+                        Text(if(detecting)"…" else "↓",style=MaterialTheme.typography.headlineMedium)
                     }
-                    OutlinedButton(onClick={onDownload(url)}){Text("URL")}
+                    if(mediaCount>0) Badge(Modifier.align(Alignment.TopEnd)){Text(mediaCount.coerceAtMost(99).toString())}
                 }
             }
         }
@@ -298,7 +335,7 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit) {
                         else Text("${candidates.size} media sources · metadata loads as cards appear",style=MaterialTheme.typography.bodySmall)
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             items(candidates,key={it.url}){item->
-                                MediaResultCard(item,onDownload={dialog="";onDownload(it)},onPreview={preview=it})
+                                MediaResultCard(item,onDownload={dialog="";onDownload(it)},onPreview={preview=it},onStream={link,title->dialog="";onStream(link,title)})
                             }
                         }
                     }
@@ -316,11 +353,13 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit) {
 }
 
 @Composable
-private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit,onPreview:(MediaLinkResult)->Unit) {
+private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit,onPreview:(MediaLinkResult)->Unit,onStream:(String,String)->Unit) {
     val context=LocalContext.current
     val enriched by produceState(item,item.url,item){
         value=withContext(Dispatchers.IO){MediaProbe.enrich(item)}
     }
+    var selected by remember(enriched.url){mutableStateOf<MediaVariant?>(null)}
+    val quality=selected?:enriched.variants.firstOrNull()
     val format=mediaSuffix(enriched.url).uppercase().ifBlank{enriched.mime?.substringAfter('/')?.uppercase()?:enriched.kind}
     GlassPanel(Modifier.fillMaxWidth(),22){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
@@ -349,7 +388,7 @@ private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit,onPre
                 Text("Available qualities",style=MaterialTheme.typography.labelMedium)
                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     items(enriched.variants.distinctBy{it.label}){quality->
-                        Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.primary.copy(alpha=0.14f)){
+                        Surface(onClick={selected=quality},shape=RoundedCornerShape(12.dp),color=if((selected?:enriched.variants.firstOrNull())==quality)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant){
                             Column(Modifier.padding(horizontal=12.dp,vertical=8.dp)){
                                 Text(quality.label,style=MaterialTheme.typography.labelLarge)
                                 if(quality.bandwidth!=null) {
@@ -367,7 +406,10 @@ private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit,onPre
             }
             when {
                 enriched.isProtected -> Text("Protected or encrypted stream · not downloadable.",style=MaterialTheme.typography.bodySmall)
-                enriched.kind in listOf("HLS","DASH") -> Text("Stream detected. Segmented download is not yet supported.",style=MaterialTheme.typography.bodySmall)
+                enriched.kind=="DASH" -> Text("DASH merging is not yet supported.",style=MaterialTheme.typography.bodySmall)
+                enriched.kind=="HLS" && enriched.live -> Text("Live stream saving is not supported.",style=MaterialTheme.typography.bodySmall)
+                enriched.kind=="HLS" && enriched.requiresMuxer -> Text("Separate audio/video tracks require a muxer.",style=MaterialTheme.typography.bodySmall)
+                enriched.kind=="HLS" -> Button(onClick={onStream(quality?.url?:enriched.url,enriched.title.ifBlank{"Video"}+(quality?.label?.let{" "+it}?:""))},modifier=Modifier.fillMaxWidth(),enabled=enriched.verified){Text("Download "+(quality?.label?:"video"))}
                 enriched.mime?.startsWith("text/html")==true -> Text("This link points to a webpage, not a media file.",style=MaterialTheme.typography.bodySmall)
                 else -> Button(onClick={onDownload(enriched.url)},modifier=Modifier.fillMaxWidth()){Text("Download file")}
             }

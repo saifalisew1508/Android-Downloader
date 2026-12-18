@@ -9,14 +9,14 @@ import android.webkit.URLUtil
 
 data class Transfer(
     val id: Long, val name: String, val url: String, val mime: String?,
-    val status: Int, val reason: Int, val bytes: Long, val total: Long
+    val status: Int, val reason: Int, val bytes: Long, val total: Long, val stream:Boolean=false, val detail:String?=null
 ) {
     val complete get() = status == DownloadManager.STATUS_SUCCESSFUL
     val failed get() = status == DownloadManager.STATUS_FAILED
     val active get() = !complete && !failed
     val kind get() = kindOf(name, mime)
     val progress get() = if (total > 0) (bytes.toDouble() / total).toFloat().coerceIn(0f, 1f) else null
-    val label get() = when (status) {
+    val label get() = detail?.takeIf{it.isNotBlank()} ?: when (status) {
         DownloadManager.STATUS_SUCCESSFUL -> "Completed"
         DownloadManager.STATUS_FAILED -> when (reason) {
             DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Not enough storage"
@@ -31,9 +31,12 @@ data class Transfer(
 
 class DownloadEngine(private val context: Context) {
     private val manager = context.getSystemService(DownloadManager::class.java)
+    private val streams=StreamStore(context)
+    fun enqueueStream(url:String,title:String)=streams.enqueue(url,title)
 
     fun enqueue(input: String): Long {
         val url = validatedUrl(input) ?: throw IllegalArgumentException("Enter a valid HTTP or HTTPS link")
+        if(mediaSuffix(url)=="m3u8")return enqueueStream(url,"Video")
         val originalName = safeFileName(URLUtil.guessFileName(url, null, null))
         val suffix = java.util.UUID.randomUUID().toString().take(8)
         val dot = originalName.lastIndexOf('.')
@@ -67,12 +70,13 @@ class DownloadEngine(private val context: Context) {
                 )
             }
         }
-        return result.sortedByDescending { it.id }
+        return streams.list().sortedBy{it.id}+result.sortedByDescending { it.id }
     }
 
-    fun remove(id: Long) { manager.remove(id) }
+    fun remove(id: Long) { if(id<0)streams.remove(id)else manager.remove(id) }
 
     fun open(id: Long) {
+        if(id<0){streams.open(id);return}
         val uri = manager.getUriForDownloadedFile(id) ?: error("Downloaded file unavailable")
         val mime = manager.getMimeTypeForDownloadedFile(id) ?: "application/octet-stream"
         context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)

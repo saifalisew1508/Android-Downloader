@@ -29,6 +29,7 @@ class ScreenshotTest {
         compose.waitForIdle()
     }
     @Test fun captureActualApp(){
+        compose.onNodeWithContentDescription("Browser menu").performClick()
         tap("Settings")
         tap("Light")
         tap("Browser")
@@ -44,10 +45,10 @@ class ScreenshotTest {
         shot("05-browser-dark")
         compose.onNode(hasSetTextAction()).performTextReplacement("http://127.0.0.1:8765/index.html")
         tap("Go")
-        compose.waitUntil(15000){compose.onAllNodesWithText("Find media").fetchSemanticsNodes().isNotEmpty()}
+        compose.waitUntil(15000){compose.onAllNodesWithContentDescription("Find media").fetchSemanticsNodes().isNotEmpty()}
         // Allow the local fixture's HTML and video metadata to initialize.
         SystemClock.sleep(3500)
-        tap("Find media")
+        compose.onNodeWithContentDescription("Find media").performClick()
         compose.waitUntil(20000){compose.onAllNodesWithText("Preview media").fetchSemanticsNodes().isNotEmpty()}
         SystemClock.sleep(2000)
         shot("06-media-results")
