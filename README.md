@@ -24,3 +24,9 @@ Run `gradle :app:testDebugUnitTest :app:assembleDebug`. The APK is at `app/build
 - User-configurable download destinations and transfer limits.
 - Link source adapters for authorized media downloads.
 - Resumable segmented transfer engine, browser integration and further media tools.
+
+## 0.2.0: browser and glass interface
+
+Native WebView browser with tab switching, bookmarks, history, desktop mode, cookie controls, and direct DOM media detection. Browser links are handed to the existing download manager for confirmation. HLS/DASH links are identified but not yet transferred or converted. This does not bypass DRM or authentication.
+
+The AGSL glass renderer on Android 13+ refracts a continuous app-generated backdrop with a rounded lens and chromatic edge highlights. Android 10–12 and unsupported shader devices use a gradient glass fallback. Actual webpage pixels are not sampled yet. A theme/liquid-glass setting and Wi-Fi-only download preference are persistent.

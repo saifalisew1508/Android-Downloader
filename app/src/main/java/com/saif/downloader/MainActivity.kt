@@ -1,11 +1,15 @@
 package com.saif.downloader
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import android.os.Bundle
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,11 +37,58 @@ class MainActivity : ComponentActivity() {
         accept(intent)
         val engine = DownloadEngine(this)
         setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFFAFC3FF))
-                else lightColorScheme(primary = Color(0xFF2459D8))) {
-                Downloads(engine, incoming) { incoming = "" }
+            val settings = remember { AppSettings(this) }
+            var theme by remember { mutableStateOf(settings.theme) }
+            var liquid by remember { mutableStateOf(settings.liquid) }
+            var page by rememberSaveable { mutableStateOf("Browser") }
+            var pendingDownload by rememberSaveable { mutableStateOf("") }
+            val browser = remember { BrowserSession(this, settings) }
+            DisposableEffect(browser) { onDispose { browser.close() } }
+            val dark = when(theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
+            LaunchedEffect(incoming) {
+                if (incoming.isNotBlank()) { pendingDownload = incoming; incoming = ""; page = "Downloads" }
             }
+            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFFB8D9FF), onSurface = Color(0xFFF0F6FF))
+                else lightColorScheme(primary = Color(0xFF1956A7), onSurface = Color(0xFF142C48))) {
+                GlassScene(dark,liquid) {
+                    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal=12.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=10.dp),
+                            verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
+                            Text(if(page=="Browser") "Downloader" else page,style=MaterialTheme.typography.headlineSmall)
+                            TextButton(onClick={page="Settings"}) { Text("Settings") }
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when(page) {
+                                "Browser" -> BrowserPanel(browser, onDownload={ pendingDownload=it; page="Downloads" })
+                                "Downloads" -> Downloads(engine,pendingDownload,{pendingDownload=""},false)
+                                "Files" -> Downloads(engine,"",{},true)
+                                else -> SettingsPanel(settings,theme,liquid,
+                                    onTheme={theme=it;settings.theme=it},onLiquid={liquid=it;settings.liquid=it})
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        GlassPanel(Modifier.fillMaxWidth(),32) {
+                            Row(Modifier.fillMaxWidth().padding(6.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                                listOf("Browser","Downloads","Files").forEach { tab ->
+                                    val selected = page==tab
+                                    val scale by animateFloatAsState(if(selected) 1.04f else 1f, spring(dampingRatio=0.55f,stiffness=320f),label="navigation")
+                                    TextButton(onClick={page=tab},modifier=Modifier.weight(1f).graphicsLayer{scaleX=scale;scaleY=scale},
+                                        colors=ButtonDefaults.textButtonColors(containerColor=if(selected)
+                                            MaterialTheme.colorScheme.primary.copy(alpha=0.19f) else Color.Transparent)) {
+                                        Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                                            Text(when(tab) { "Browser" -> "◎"; "Downloads" -> "↓"; else -> "▣" },
+                                                style=MaterialTheme.typography.titleLarge)
+                                            Text(tab,style=MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+            BackHandler(page!="Browser") { page="Browser" }
         }
     }
 
@@ -52,9 +103,9 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun Downloads(engine: DownloadEngine, shared: String, consumed: () -> Unit) {
+    private fun Downloads(engine: DownloadEngine, shared: String, consumed: () -> Unit, filesOnly: Boolean) {
         var url by rememberSaveable { mutableStateOf("") }
-        var statusFilter by rememberSaveable { mutableStateOf("All") }
+        var statusFilter by rememberSaveable { mutableStateOf(if(filesOnly) "Completed" else "All") }
         var kindFilter by rememberSaveable { mutableStateOf("All types") }
         var transfers by remember { mutableStateOf(emptyList<Transfer>()) }
         var deleting by remember { mutableStateOf<Transfer?>(null) }
@@ -91,7 +142,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val filtered = transfers.filter { entry ->
-            (when (statusFilter) {
+            (!filesOnly || entry.complete) && (when (statusFilter) {
                 "Active" -> entry.active
                 "Completed" -> entry.complete
                 "Failed" -> entry.failed
@@ -100,12 +151,12 @@ class MainActivity : ComponentActivity() {
         }
 
         Scaffold(
-            topBar = { TopAppBar(title = { Text("Downloader") }) },
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0,0,0,0),
             snackbarHost = { SnackbarHost(snack) }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                    modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 2.dp)) {
+                if(!filesOnly) GlassPanel(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("New download", style = MaterialTheme.typography.headlineSmall)
                         OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true,
@@ -121,10 +172,10 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(20.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("Downloads", style = MaterialTheme.typography.titleLarge)
+                    Text(if(filesOnly) "Saved files" else "Transfers", style = MaterialTheme.typography.titleLarge)
                     Text("${transfers.count { it.active }} active", style = MaterialTheme.typography.labelLarge)
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if(!filesOnly) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("All", "Active", "Completed", "Failed")) { name ->
                         FilterChip(selected = statusFilter == name, onClick = { statusFilter = name }, label = { Text(name) })
                     }
@@ -138,14 +189,14 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("No downloads here", style = MaterialTheme.typography.titleMedium)
-                            if (transfers.isEmpty()) Text("Paste a direct file link to get started.", style = MaterialTheme.typography.bodyMedium)
+                            if (transfers.isEmpty() && !filesOnly) Text("Paste a direct file link to get started.", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 } else {
                     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(filtered, key = { it.id }) { entry ->
-                            Card(Modifier.fillMaxWidth()) {
+                            GlassPanel(Modifier.fillMaxWidth(),22) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text("${entry.kind.label} · ${entry.label}", style = MaterialTheme.typography.labelMedium)

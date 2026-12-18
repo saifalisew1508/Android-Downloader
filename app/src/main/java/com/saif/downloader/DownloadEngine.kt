@@ -43,8 +43,9 @@ class DownloadEngine(private val context: Context) {
             .setTitle(originalName)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
-            .setAllowedOverMetered(true)
+            .setAllowedOverMetered(!AppSettings(context).wifiOnly)
             .setAllowedOverRoaming(false)
+        if (AppSettings(context).wifiOnly) request.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
         return manager.enqueue(request)
     }
 
