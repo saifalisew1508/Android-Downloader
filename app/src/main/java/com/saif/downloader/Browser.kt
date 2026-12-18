@@ -210,6 +210,7 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit) {
     var dialog by remember {mutableStateOf("")}
     var candidates by remember {mutableStateOf(emptyList<MediaLinkResult>())}
     var detecting by remember {mutableStateOf(false)}
+    var preview by remember {mutableStateOf<MediaLinkResult?>(null)}
     val clipboard=LocalClipboardManager.current
     val url=browser.url
     BackHandler(url.isNotEmpty()){if(!browser.back())browser.home()}
@@ -297,7 +298,7 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit) {
                         else Text("${candidates.size} media sources · metadata loads as cards appear",style=MaterialTheme.typography.bodySmall)
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             items(candidates,key={it.url}){item->
-                                MediaResultCard(item,onDownload={dialog="";onDownload(it)})
+                                MediaResultCard(item,onDownload={dialog="";onDownload(it)},onPreview={preview=it})
                             }
                         }
                     }
@@ -311,10 +312,11 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit) {
             }
         }
     }
+    preview?.let { MediaPreview(it) { preview=null } }
 }
 
 @Composable
-private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit) {
+private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit,onPreview:(MediaLinkResult)->Unit) {
     val context=LocalContext.current
     val enriched by produceState(item,item.url,item){
         value=withContext(Dispatchers.IO){MediaProbe.enrich(item)}
@@ -350,13 +352,19 @@ private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit) {
                         Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.primary.copy(alpha=0.14f)){
                             Column(Modifier.padding(horizontal=12.dp,vertical=8.dp)){
                                 Text(quality.label,style=MaterialTheme.typography.labelLarge)
-                                if(quality.bandwidth!=null) Text("${quality.bandwidth/1000} kbps",style=MaterialTheme.typography.bodySmall)
+                                if(quality.bandwidth!=null) {
+                                    Text("${quality.bandwidth/1000} kbps",style=MaterialTheme.typography.bodySmall)
+                                    enriched.duration?.let { seconds -> Text("≈ "+Formatter.formatShortFileSize(context,(seconds*quality.bandwidth/8).toLong()),style=MaterialTheme.typography.bodySmall) }
+                                }
                             }
                         }
                     }
                 }
             }
             Text(enriched.url,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+            if(!enriched.isProtected && enriched.mime?.startsWith("text/html")!=true && enriched.kind in listOf("Video","Audio","HLS","DASH")) {
+                OutlinedButton(onClick={onPreview(enriched)},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
+            }
             when {
                 enriched.isProtected -> Text("Protected or encrypted stream · not downloadable.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind in listOf("HLS","DASH") -> Text("Stream detected. Segmented download is not yet supported.",style=MaterialTheme.typography.bodySmall)

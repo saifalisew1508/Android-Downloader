@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+mkdir -p screenshots
+fixture=$(mktemp -d)
+server=""
+collect(){
+  if adb shell run-as com.saif.downloader ls files/screenshots >/dev/null 2>&1; then
+    for name in $(adb shell run-as com.saif.downloader ls files/screenshots | tr -d '\r'); do
+      [[ "$name" == *.png ]] || continue
+      adb exec-out run-as com.saif.downloader cat "files/screenshots/$name" > "screenshots/$name"
+    done
+  fi
+  if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; fi
+  rm -rf "$fixture"
+}
+trap collect EXIT
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=24' -t 5 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$fixture/sample.mp4"
+ffmpeg -hide_banner -loglevel error -i "$fixture/sample.mp4" -frames:v 1 "$fixture/poster.jpg"
+cat > "$fixture/index.html" <<'HTML'
+<!doctype html>
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Color motion · Sample video</title>
+<meta property="og:title" content="Color motion · Sample video">
+<meta property="og:image" content="/poster.jpg">
+<script type="application/ld+json">{"@type":"VideoObject","name":"Color motion · Sample video","contentUrl":"/sample.mp4","thumbnailUrl":"/poster.jpg","duration":"PT5S"}</script>
+<style>body{font:18px system-ui;color:#18314b;background:#edf4fa;padding:20px}video{width:100%;border-radius:18px}h1{font-size:25px}</style></head>
+<body><h1>Color motion</h1><video controls preload="metadata" poster="/poster.jpg" src="/sample.mp4"></video><p>Local test clip · 5 seconds · 360p</p></body></html>
+HTML
+python3 -m http.server 8765 --bind 127.0.0.1 --directory "$fixture" >/tmp/downloader-fixture.log 2>&1 &
+server=$!
+adb reverse tcp:8765 tcp:8765
+adb shell settings put system system_locales en-US || true
+adb shell input keyevent 82
+gradle :app:connectedDebugAndroidTest --no-daemon
+collect
+trap - EXIT
+test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 6

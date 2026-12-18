@@ -34,3 +34,9 @@ The AGSL glass renderer on Android 13+ refracts a continuous app-generated backd
 ## 0.3.0: enriched media discovery
 
 The browser combines DOM media tags, Open Graph, VideoObject JSON-LD, same-origin iframe scanning, resource timing and observed HTTP media-extension requests. Direct files are probed using bounded public HEAD/range requests. Result cards show source title, poster, duration, resolution, MIME/format and file size when available. Public clear HLS/DASH manifests expose variants, estimated size and VOD duration where present. Unknown values remain unknown. HLS/DASH transfer, protected media, arbitrary site extractors and authenticated metadata probes are not implemented. No cookie/auth headers are replayed.
+
+## 0.4.0: preview + screenshot CI
+
+Media previews use the open-source AndroidX Media3 player (progressive media and clear HLS/DASH playback); variant cards show estimated per-quality sizes if duration and bitrate are known. Streaming downloads and conversion are not implemented. No proprietary downloader source code is used.
+
+Every successful Android Build attempts six actual emulator screenshots through an instrumentation test: light browser, transfers, files, settings, dark browser, and media results from a locally generated five-second video fixture. The APK and PNG screenshot archive are separate Actions artifacts. A failed screenshot test fails CI while preserving the APK and partial screenshots, if available.
