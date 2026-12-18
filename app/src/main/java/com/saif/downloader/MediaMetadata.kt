@@ -1,0 +1,59 @@
+package com.saif.downloader
+
+import java.net.URI
+import java.time.Duration
+import java.util.Locale
+
+data class MediaVariant(val label:String,val bandwidth:Long?,val url:String?=null)
+data class MediaLinkResult(
+    val url:String, val kind:String, val title:String="", val thumbnail:String?=null,
+    val duration:Double?=null,val width:Int?=null,val height:Int?=null,val bytes:Long?=null,
+    val mime:String?=null,val variants:List<MediaVariant> = emptyList(),
+    val isProtected:Boolean=false,val live:Boolean=false,val verified:Boolean=false,
+    val estimatedBytes:Long?=null
+)
+
+private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv",
+    "mp3","m4a","aac","wav","flac","ogg","opus","m3u8","mpd","jpg","jpeg","png","webp","gif","pdf","zip")
+fun mediaSuffix(url:String):String=runCatching {
+    URI(url).path.orEmpty().substringAfterLast('.',"").lowercase(Locale.ROOT)
+}.getOrDefault("")
+fun isMediaUrl(url:String):Boolean=validatedUrl(url)!=null && mediaSuffix(url) in mediaExtensions
+fun mediaFormat(url:String,mime:String?=null):String {
+    val type=mime.orEmpty().substringBefore(';').lowercase(Locale.ROOT)
+    return when {
+        mediaSuffix(url)=="m3u8" || type.contains("mpegurl") -> "HLS"
+        mediaSuffix(url)=="mpd" || type=="application/dash+xml" -> "DASH"
+        mediaSuffix(url) in setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv") -> "Video"
+        mediaSuffix(url) in setOf("mp3","m4a","aac","wav","flac","ogg","opus") -> "Audio"
+        else -> kindOf(runCatching{URI(url).path.orEmpty()}.getOrDefault(url),mime).label
+    }
+}
+fun lengthFromRange(contentRange:String?):Long?=contentRange?.substringAfterLast('/')?.toLongOrNull()?.takeIf{it>0}
+fun parseHls(text:String,base:String):MediaLinkResult? {
+    if(!text.trimStart().startsWith("#EXTM3U"))return null
+    val lines=text.lineSequence().map{it.trim()}.toList()
+    val variants=mutableListOf<MediaVariant>()
+    lines.forEachIndexed { index,line ->
+        if(line.startsWith("#EXT-X-STREAM-INF:")) {
+            val res=Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)
+            val bandwidth=Regex("(?:^|,)BANDWIDTH=(\\d+)").find(line.substringAfter(':'))?.groupValues?.get(1)?.toLongOrNull()
+            val link=lines.getOrNull(index+1)?.takeUnless{it.startsWith("#")||it.isBlank()}
+                ?.let{runCatching{URI(base).resolve(it).toString()}.getOrNull()}?.let(::validatedUrl)
+            val label=res?.let{"${it.groupValues[2]}p"} ?: bandwidth?.let{"${it/1000} kbps"} ?: "Variant"
+            variants+=MediaVariant(label,bandwidth,link)
+        }
+    }
+    val duration=lines.mapNotNull{if(it.startsWith("#EXTINF:"))it.substringAfter(':').substringBefore(',').toDoubleOrNull() else null}
+        .sum().takeIf{it>0 && it.isFinite()}
+    val isProtected=lines.any{it.startsWith("#EXT-X-KEY:") && !it.contains("METHOD=NONE")}
+    val live=variants.isEmpty() && lines.none{it=="#EXT-X-ENDLIST"}
+    return MediaLinkResult(base,"HLS",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true)
+}
+fun isoDuration(value:String?):Double?=runCatching{Duration.parse(value.orEmpty()).toMillis()/1000.0}.getOrNull()?.takeIf{it>0}
+fun formatDuration(seconds:Double?):String {
+    if(seconds==null||!seconds.isFinite()||seconds<0)return "Unknown"
+    val n=seconds.toLong()
+    return if(n>=3600)String.format(Locale.ROOT,"%d:%02d:%02d",n/3600,n/60%60,n%60)
+        else String.format(Locale.ROOT,"%d:%02d",n/60,n%60)
+}

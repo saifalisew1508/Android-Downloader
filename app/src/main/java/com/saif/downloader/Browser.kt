@@ -2,6 +2,15 @@ package com.saif.downloader
 
 import android.content.Context
 import android.net.Uri
+import android.graphics.Bitmap
+import android.webkit.WebResourceResponse
+import android.text.format.Formatter
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
@@ -40,11 +49,14 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
         private set
     var detectedDownload by mutableStateOf("")
     private var closed=false
+    private val observed=ConcurrentHashMap<Int,MutableSet<String>>()
 
     init {CookieManager.getInstance().setAcceptCookie(settings.cookies)}
 
     fun getView():WebView = views.getOrPut(current) {
         val id=current
+        val requests=java.util.Collections.synchronizedSet(linkedSetOf<String>())
+        observed[id]=requests
         WebView(context).apply {
             this.settings.javaScriptEnabled=true
             this.settings.domStorageEnabled=true
@@ -57,6 +69,16 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
             webViewClient=object:WebViewClient(){
                 override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
                     return request.url.scheme !in listOf("https","http")
+                }
+                override fun onPageStarted(view:WebView,url:String,favicon:Bitmap?){
+                    requests.clear()
+                }
+                override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse? {
+                    val link=request.url.toString()
+                    if(request.method=="GET" && isMediaUrl(link)) synchronized(requests) {
+                        if(requests.size<150)requests.add(link)
+                    }
+                    return null
                 }
                 override fun onPageFinished(view:WebView,url:String){
                     if(closed || !tabs.any {it.id==id}) return
@@ -90,6 +112,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     fun entries():List<Pair<Int,String>> = tabs.map {it.id to it.url}
     fun remove(id:Int){
         if(tabs.size==1){home();return}
+        observed.remove(id)
         views.remove(id)?.let { (it.parent as? ViewGroup)?.removeView(it);it.destroy() }
         tabs=tabs.filter {it.id!=id}
         if(current==id)current=tabs.last().id
@@ -104,31 +127,80 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     fun clear(key:String)=settings.save(key,emptyList())
     fun detect(onResult:(List<MediaLinkResult>)->Unit){
         val active=views[current] ?: return onResult(emptyList())
+        val tab=current
+        val page=active.url
         active.evaluateJavascript("""
             (() => {
-              const found = new Set();
-              const add = v => { try { const u=new URL(v,document.baseURI); if(/^https?:$/.test(u.protocol)) found.add(u.href); } catch(e){} };
-              document.querySelectorAll('video,audio,video source,audio source').forEach(e=>{if(e.currentSrc)add(e.currentSrc);if(e.src)add(e.src);});
-              document.querySelectorAll('a[href]').forEach(e=>{if(/\.(mp4|webm|mov|mkv|mp3|m4a|wav|ogg|jpg|jpeg|png|webp|pdf|zip|m3u8|mpd)([?#]|$)/i.test(e.href))add(e.href);});
-              return JSON.stringify(Array.from(found).slice(0,80));
+              const found = new Map();
+              const ext = /\.(mp4|m4v|webm|mov|mkv|avi|mp3|m4a|aac|wav|ogg|opus|flac|m3u8|mpd|jpg|jpeg|png|webp|pdf|zip)([?#]|$)/i;
+              const scan=(doc,depth)=>{
+                if(depth>3)return;
+                const meta=k=>doc.querySelector('meta[property="'+k+'"],meta[name="'+k+'"]')?.content||'';
+                const title=meta('og:title')||doc.title||'';
+                const thumb=meta('og:image')||meta('twitter:image')||'';
+                const abs=v=>{try{const u=new URL(v,doc.baseURI);return /^https?:$/.test(u.protocol)?u.href:'';}catch(e){return ''}};
+                const add=(v,data={})=>{if(!v||found.size>=100)return;const url=abs(v);if(!url)return;
+                  const old=found.get(url)||{};const merged={...old};
+                  const next={url,title:data.title||title,thumbnail:abs(data.thumbnail||thumb),duration:data.duration,width:data.width,height:data.height,mime:data.mime,kind:data.kind};
+                  for(const [k,value] of Object.entries(next))if(value!==undefined&&value!==null&&value!==''&&(!merged[k]||data.primary))merged[k]=value;
+                  found.set(url,merged);
+                };
+                doc.querySelectorAll('video,audio').forEach(e=>{
+                  const info={title:e.getAttribute('title')||e.getAttribute('aria-label')||title,thumbnail:e.poster||thumb,duration:Number.isFinite(e.duration)?e.duration:null,width:e.videoWidth||null,height:e.videoHeight||null,kind:e.tagName==='VIDEO'?'Video':'Audio',primary:true};
+                  add(e.currentSrc||e.src,info);e.querySelectorAll('source[src]').forEach(s=>add(s.src,{...info,mime:s.type}));
+                });
+                ['og:video','og:video:url','og:video:secure_url','og:audio','twitter:player:stream'].forEach(k=>{const value=meta(k);if(ext.test(value))add(value,{kind:k.includes('audio')?'Audio':'Video'});});
+                doc.querySelectorAll('script[type="application/ld+json"]').forEach(s=>{
+                  try {
+                    const walk=(v,d)=>{if(!v||d>6)return;if(Array.isArray(v)){v.slice(0,30).forEach(x=>walk(x,d+1));return;}
+                      if(typeof v!=='object')return;
+                      if(v['@type']==='VideoObject'&&v.contentUrl){
+                        let duration=null;
+                        const m=String(v.duration||'').match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/);
+                        if(m)duration=Number(m[1]||0)*3600+Number(m[2]||0)*60+Number(m[3]||0);
+                        add(v.contentUrl,{title:v.name,thumbnail:Array.isArray(v.thumbnailUrl)?v.thumbnailUrl[0]:v.thumbnailUrl,duration,kind:'Video',primary:true});
+                      }
+                      if(v['@graph'])walk(v['@graph'],d+1);if(v.video)walk(v.video,d+1);if(v.mainEntity)walk(v.mainEntity,d+1);
+                    };
+                    walk(JSON.parse(s.textContent),0);
+                  }catch(e){}
+                });
+                doc.querySelectorAll('a[href]').forEach(e=>{if(ext.test(e.href))add(e.href,{title:e.textContent.trim().slice(0,160)});});
+                try{doc.defaultView.performance.getEntriesByType('resource').slice(-300).forEach(e=>{if(ext.test(e.name))add(e.name);});}catch(e){}
+                doc.querySelectorAll('iframe').forEach(frame=>{try{if(frame.contentDocument)scan(frame.contentDocument,depth+1);}catch(e){}});
+              };
+              scan(document,0);
+              return JSON.stringify({title:document.title||'',items:Array.from(found.values())});
             })()
         """.trimIndent()) { result ->
-            val list=runCatching {
+            if(closed || current!=tab || active.url!=page){onResult(emptyList());return@evaluateJavascript}
+            val merged=linkedMapOf<String,MediaLinkResult>()
+            runCatching {
                 val decoded=JSONTokener(result).nextValue() as String
-                val array=JSONArray(decoded)
-                (0 until array.length()).mapNotNull { index ->
-                    val u=validatedUrl(array.getString(index)) ?: return@mapNotNull null
-                    val suffix=Uri.parse(u).path.orEmpty().substringAfterLast('.').lowercase()
-                    MediaLinkResult(u,when(suffix){"m3u8"->"HLS";"mpd"->"DASH";else->kindOf(Uri.parse(u).lastPathSegment.orEmpty(),null).label})
+                val root=org.json.JSONObject(decoded)
+                val array=root.getJSONArray("items")
+                for(index in 0 until array.length()){
+                    val data=array.getJSONObject(index)
+                    val link=validatedUrl(data.optString("url"))?:continue
+                    val mime=data.optString("mime").takeIf{it.isNotBlank()}
+                    val format=mediaFormat(link,mime).takeUnless{it=="Other"}?:data.optString("kind","Other")
+                    merged[link]=MediaLinkResult(link,format,title=data.optString("title").take(250),
+                        thumbnail=validatedUrl(data.optString("thumbnail")),
+                        duration=data.optDouble("duration").takeIf{it.isFinite()&&it>0},
+                        width=data.optInt("width").takeIf{it>0},height=data.optInt("height").takeIf{it>0},mime=mime)
                 }
-            }.getOrDefault(emptyList())
-            onResult(list)
+            }
+            val requests=observed[tab]
+            if(requests!=null)synchronized(requests){
+                requests.forEach { link -> merged.putIfAbsent(link,MediaLinkResult(link,mediaFormat(link),title=active.title.orEmpty())) }
+            }
+            val sorted=merged.values.sortedBy{if(it.kind in listOf("Video","HLS","DASH"))0 else if(it.kind=="Audio")1 else 2}
+            onResult(sorted.take(100))
         }
     }
-    fun close(){closed=true;views.values.forEach{(it.parent as? ViewGroup)?.removeView(it);it.destroy()};views.clear()}
+    fun close(){closed=true;views.values.forEach{(it.parent as? ViewGroup)?.removeView(it);it.destroy()};views.clear();observed.clear()}
 }
 
-data class MediaLinkResult(val url:String,val kind:String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -221,17 +293,11 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit) {
                         }
                     }
                     "Media" -> {
-                        if(candidates.isEmpty()) Text("No direct media links were found on this page.")
+                        if(candidates.isEmpty()) Text("No media found. Play the video briefly, then scan again.")
+                        else Text("${candidates.size} media sources · metadata loads as cards appear",style=MaterialTheme.typography.bodySmall)
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                            items(candidates){item->
-                                GlassPanel(Modifier.fillMaxWidth(),20) {
-                                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                                        Text(item.kind,style=MaterialTheme.typography.labelLarge)
-                                        Text(Uri.parse(item.url).lastPathSegment ?: item.url,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                        if(item.kind in listOf("HLS","DASH")) Text("Adaptive stream detected. Stream saving is not available in this version.",style=MaterialTheme.typography.bodySmall)
-                                        else Button(onClick={dialog="";onDownload(item.url)}){Text("Download")}
-                                    }
-                                }
+                            items(candidates,key={it.url}){item->
+                                MediaResultCard(item,onDownload={dialog="";onDownload(it)})
                             }
                         }
                     }
@@ -242,6 +308,60 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit) {
                         else LazyColumn {items(list){entry->Text(entry,Modifier.fillMaxWidth().clickable{browser.navigate(entry);dialog=""}.padding(12.dp),maxLines=2,overflow=TextOverflow.Ellipsis)}}
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaResultCard(item:MediaLinkResult,onDownload:(String)->Unit) {
+    val context=LocalContext.current
+    val enriched by produceState(item,item.url,item){
+        value=withContext(Dispatchers.IO){MediaProbe.enrich(item)}
+    }
+    val format=mediaSuffix(enriched.url).uppercase().ifBlank{enriched.mime?.substringAfter('/')?.uppercase()?:enriched.kind}
+    GlassPanel(Modifier.fillMaxWidth(),22){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+            Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+                if(enriched.thumbnail!=null) AsyncImage(model=enriched.thumbnail,contentDescription="Media thumbnail",
+                    modifier=Modifier.width(106.dp).height(72.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
+                else Surface(Modifier.width(94.dp).height(68.dp),shape=RoundedCornerShape(12.dp),
+                    color=MaterialTheme.colorScheme.primary.copy(alpha=0.15f)){
+                    Box(contentAlignment=Alignment.Center){Text(if(enriched.kind=="Audio")"♫" else "▶",style=MaterialTheme.typography.headlineMedium)}
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(enriched.title.ifBlank{Uri.parse(enriched.url).lastPathSegment?:enriched.kind},style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Text("${enriched.kind} · $format",style=MaterialTheme.typography.labelMedium)
+                    Text(if(enriched.live)"Live stream" else "Duration: ${formatDuration(enriched.duration)}",style=MaterialTheme.typography.bodySmall)
+                }
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                Text(if(enriched.height!=null)"${enriched.height}p" else "Resolution unknown",style=MaterialTheme.typography.bodySmall)
+                Text(when{
+                    enriched.bytes!=null -> Formatter.formatShortFileSize(context,enriched.bytes!!)
+                    enriched.estimatedBytes!=null -> "≈ "+Formatter.formatShortFileSize(context,enriched.estimatedBytes!!)
+                    else -> "Size unknown"
+                },style=MaterialTheme.typography.bodySmall)
+            }
+            if(enriched.variants.isNotEmpty()){
+                Text("Available qualities",style=MaterialTheme.typography.labelMedium)
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    items(enriched.variants.distinctBy{it.label}){quality->
+                        Surface(shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.primary.copy(alpha=0.14f)){
+                            Column(Modifier.padding(horizontal=12.dp,vertical=8.dp)){
+                                Text(quality.label,style=MaterialTheme.typography.labelLarge)
+                                if(quality.bandwidth!=null) Text("${quality.bandwidth/1000} kbps",style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+            Text(enriched.url,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+            when {
+                enriched.isProtected -> Text("Protected or encrypted stream · not downloadable.",style=MaterialTheme.typography.bodySmall)
+                enriched.kind in listOf("HLS","DASH") -> Text("Stream detected. Segmented download is not yet supported.",style=MaterialTheme.typography.bodySmall)
+                enriched.mime?.startsWith("text/html")==true -> Text("This link points to a webpage, not a media file.",style=MaterialTheme.typography.bodySmall)
+                else -> Button(onClick={onDownload(enriched.url)},modifier=Modifier.fillMaxWidth()){Text("Download file")}
             }
         }
     }

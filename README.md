@@ -30,3 +30,7 @@ Run `gradle :app:testDebugUnitTest :app:assembleDebug`. The APK is at `app/build
 Native WebView browser with tab switching, bookmarks, history, desktop mode, cookie controls, and direct DOM media detection. Browser links are handed to the existing download manager for confirmation. HLS/DASH links are identified but not yet transferred or converted. This does not bypass DRM or authentication.
 
 The AGSL glass renderer on Android 13+ refracts a continuous app-generated backdrop with a rounded lens and chromatic edge highlights. Android 10–12 and unsupported shader devices use a gradient glass fallback. Actual webpage pixels are not sampled yet. A theme/liquid-glass setting and Wi-Fi-only download preference are persistent.
+
+## 0.3.0: enriched media discovery
+
+The browser combines DOM media tags, Open Graph, VideoObject JSON-LD, same-origin iframe scanning, resource timing and observed HTTP media-extension requests. Direct files are probed using bounded public HEAD/range requests. Result cards show source title, poster, duration, resolution, MIME/format and file size when available. Public clear HLS/DASH manifests expose variants, estimated size and VOD duration where present. Unknown values remain unknown. HLS/DASH transfer, protected media, arbitrary site extractors and authenticated metadata probes are not implemented. No cookie/auth headers are replayed.
