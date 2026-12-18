@@ -11,7 +11,7 @@ data class MediaLinkResult(
     val mime:String?=null,val variants:List<MediaVariant> = emptyList(),
     val isProtected:Boolean=false,val live:Boolean=false,val verified:Boolean=false,
     val estimatedBytes:Long?=null,val requiresMuxer:Boolean=false,
-    val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null
+    val thumbnailFrame:String?=null,val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null
 )
 
 private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv",
@@ -91,4 +91,20 @@ fun displayMediaFormat(item:MediaLinkResult):String = when(item.kind) {
         else -> mime?.substringAfter('/')?.uppercase(Locale.ROOT)
             ?: mediaSuffix(item.url).uppercase(Locale.ROOT).ifBlank{item.kind}
     }
+}
+
+internal data class MediaProbeKey(val url:String,val height:Int?,val request:MediaRequestContext)
+internal class PageProbeCache {
+    private val entries=LinkedHashMap<MediaProbeKey,MediaLinkResult>()
+    private fun key(source:MediaLinkResult)=MediaProbeKey(source.url,source.height,source.request)
+    fun get(source:MediaLinkResult):MediaLinkResult?=entries[key(source)]?.let{cached->
+        cached.copy(title=source.title.ifBlank{cached.title},thumbnail=source.thumbnail?:cached.thumbnail,
+            thumbnailFrame=source.thumbnailFrame?:cached.thumbnailFrame,duration=source.duration?:cached.duration,
+            width=source.width?:cached.width,height=source.height?:cached.height,playback=source.playback)
+    }
+    fun put(source:MediaLinkResult,result:MediaLinkResult){
+        entries[key(source)]=result
+        if(entries.size>64)entries.remove(entries.keys.first())
+    }
+    fun clear()=entries.clear()
 }

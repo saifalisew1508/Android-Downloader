@@ -91,7 +91,12 @@ class ScreenshotTest {
         openFixture()
         waitForQuality("sample.mp4")
         android.util.Log.i("DownloaderScreenshots","First source loaded")
-        // Change the HTML video's source without opening and dismissing a second sheet.
+        // Force the initial player observation before changing quality.
+        compose.onNodeWithContentDescription("Find media").performClick()
+        compose.waitUntil(30000){compose.onAllNodesWithText("1 verified media sources").fetchSemanticsNodes().isNotEmpty()}
+        compose.onAllNodesWithText("Player source").onFirst().assertExists()
+        instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        compose.waitUntil(10000){compose.onAllNodesWithText("1 verified media sources").fetchSemanticsNodes().isEmpty()}
         check(js("(()=>{const v=document.querySelector('video');v.src='/sample720.mp4';v.load();return true})()")=="true")
         waitForQuality("sample720.mp4")
         android.util.Log.i("DownloaderScreenshots","Second source loaded")

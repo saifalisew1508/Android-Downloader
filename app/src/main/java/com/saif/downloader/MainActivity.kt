@@ -144,6 +144,8 @@ class MainActivity : ComponentActivity() {
         var transfers by remember { mutableStateOf(emptyList<Transfer>()) }
         var deleting by remember { mutableStateOf<Transfer?>(null) }
         var submitting by remember { mutableStateOf(false) }
+        var converter by remember { mutableStateOf(false) }
+        var convertUri by remember { mutableStateOf<android.net.Uri?>(null) }
         val snack = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val clipboard = LocalClipboardManager.current
@@ -207,7 +209,7 @@ class MainActivity : ComponentActivity() {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(if(filesOnly) "Saved files" else "Transfers", style = MaterialTheme.typography.titleLarge)
-                    Text("${transfers.count { it.active }} active", style = MaterialTheme.typography.labelLarge)
+                    if(filesOnly)TextButton(onClick={convertUri=null;converter=true}){Text("Convert to MP4")} else Text("${transfers.count { it.active }} active", style = MaterialTheme.typography.labelLarge)
                 }
                 if(!filesOnly) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("All", "Active", "Completed", "Failed")) { name ->
@@ -248,6 +250,7 @@ class MainActivity : ComponentActivity() {
                                                 scope.launch { snack.showSnackbar("No compatible app or file unavailable") }
                                             }
                                         }) { Text("Open") }
+                                        if(entry.complete&&entry.kind.label=="Video")TextButton(onClick={convertUri=engine.localUri(entry.id);converter=true}){Text("Convert")}
                                         if (entry.failed) TextButton(enabled = !submitting, onClick = { download(entry.url,streamTitle=if(entry.stream)entry.name else null) }) { Text("Retry") }
                                         TextButton(onClick = { deleting = entry }) { Text(if (entry.active) "Cancel" else "Delete") }
                                     }
@@ -258,6 +261,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        if(converter) Mp4Converter(convertUri){converter=false;convertUri=null}
         deleting?.let { entry ->
             AlertDialog(onDismissRequest = { deleting = null },
                 title = { Text(if (entry.active) "Cancel download?" else "Delete download?") },

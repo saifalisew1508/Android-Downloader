@@ -25,6 +25,9 @@ class AppSettings(context: Context) {
     var wifiOnly: Boolean
         get()=prefs.getBoolean("wifi_only",false)
         set(value){prefs.edit().putBoolean("wifi_only",value).apply()}
+    var cosmeticAds:Boolean
+        get()=prefs.getBoolean("cosmetic_ads",true)
+        set(value){prefs.edit().putBoolean("cosmetic_ads",value).apply()}
     var adBlock:Boolean
         get()=prefs.getBoolean("ad_block",true)
         set(value){prefs.edit().putBoolean("ad_block",value).apply()}
@@ -50,6 +53,7 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit) {
     var cookies by remember { mutableStateOf(settings.cookies) }
     val context=androidx.compose.ui.platform.LocalContext.current
     var adBlock by remember{mutableStateOf(settings.adBlock)}
+    var cosmeticAds by remember{mutableStateOf(settings.cosmeticAds)}
     var domain by remember{mutableStateOf("")}
     var custom by remember{mutableStateOf(settings.values("ad_custom"))}
     var notice by remember { mutableStateOf("") }
@@ -90,7 +94,8 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit) {
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Browser privacy",style=MaterialTheme.typography.titleLarge)
-                PreferenceRow("Block website ads","Blocks known third-party advertising hosts",adBlock,{adBlock=it;settings.adBlock=it})
+                PreferenceRow("Block website ads","Blocks known advertising network requests",adBlock,{adBlock=it;settings.adBlock=it})
+                PreferenceRow("Hide ad elements","Apply supported EasyList cosmetic rules",cosmeticAds,{cosmeticAds=it;settings.cosmeticAds=it})
                 Text("Filter lists",style=MaterialTheme.typography.titleMedium)
                 Text("Independent network filters; not the browser extensions.",style=MaterialTheme.typography.bodySmall)
                 FilterProfile.entries.forEach{profile->

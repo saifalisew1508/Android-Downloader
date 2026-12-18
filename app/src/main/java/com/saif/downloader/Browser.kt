@@ -3,6 +3,8 @@ package com.saif.downloader
 import android.content.Context
 import android.net.Uri
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.asImageBitmap
 import android.webkit.WebResourceResponse
 import android.text.format.Formatter
 import androidx.compose.ui.platform.LocalContext
@@ -70,6 +72,27 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     private val observed=ConcurrentHashMap<Int,MutableSet<String>>()
     private val playback=mutableMapOf<Int,LinkedHashMap<String,MediaLinkResult>>()
     private val generations=mutableMapOf<Int,Int>()
+    private val probes=mutableMapOf<Int,PageProbeCache>()
+    private val cosmeticApplied=mutableMapOf<Int,String>()
+    private fun applyCosmetic(view:WebView,id:Int){
+        val host=AdBlock.host(view.url.orEmpty())
+        val stamp=AdBlock.revision().toString()+":"+host+":"+settings.adBlock+":"+settings.cosmeticAds+":"+settings.values("ad_exceptions")+":"+FilterProfile.entries.map{settings.filterEnabled(it)}
+        if(cosmeticApplied[id]==stamp)return
+        cosmeticApplied[id]=stamp
+        val css=AdBlock.cosmeticCss(host,settings)
+        val quoted=org.json.JSONObject.quote(css)
+        view.evaluateJavascript("""
+            (()=>{const id='downloader-cosmetic-style';let s=document.getElementById(id);
+              if(!s){s=document.createElement('style');s.id=id;(document.head||document.documentElement).appendChild(s);}
+              s.textContent=$quoted;})()
+        """.trimIndent(),null)
+    }
+    fun pageToken()=activeId to (generations[activeId]?:0)
+    fun cachedProbe(token:Pair<Int,Int>,source:MediaLinkResult)=if(token==pageToken())probes[token.first]?.get(source)else null
+    fun rememberProbe(token:Pair<Int,Int>,source:MediaLinkResult,result:MediaLinkResult){
+        if(token==pageToken())probes.getOrPut(token.first){PageProbeCache()}.put(source,result)
+    }
+    fun clearProbes(){probes[current]?.clear()}
     fun mediaCount():Int=playback[current]?.size?.takeIf{it>0}?:observed[current]?.let{set->synchronized(set){set.count{isVideoRequest(it)}.coerceAtMost(12)}}?:0
     fun adAllowed():Boolean=settings.values("ad_exceptions").contains(AdBlock.host(url))
     fun toggleSiteAds(){val host=AdBlock.host(url);if(host.isBlank())return;val list=settings.values("ad_exceptions");settings.save("ad_exceptions",if(host in list)list-host else list+host);reload()}
@@ -96,7 +119,8 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                 }
                 override fun onPageStarted(view:WebView,url:String,favicon:Bitmap?){
                     requests.clear()
-                    playback.remove(id);generations[id]=(generations[id]?:0)+1
+                    cosmeticApplied.remove(id)
+                    playback.remove(id);probes.remove(id);generations[id]=(generations[id]?:0)+1
                     topHost.set(AdBlock.host(url))
                 }
                 override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse? {
@@ -113,6 +137,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                 }
                 override fun onPageFinished(view:WebView,url:String){
                     if(closed || !tabs.any {it.id==id}) return
+                    cosmeticApplied.remove(id);applyCosmetic(view,id)
                     tabs=tabs.map {if(it.id==id) it.copy(url=if(url=="about:blank") "" else url) else it}
                     if(this@BrowserSession.settings.historyEnabled && validatedUrl(url)!=null)
                         this@BrowserSession.settings.save("history",listOf(url)+this@BrowserSession.settings.values("history"))
@@ -143,7 +168,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     fun entries():List<Pair<Int,String>> = tabs.map {it.id to it.url}
     fun remove(id:Int){
         if(tabs.size==1){home();return}
-        observed.remove(id);playback.remove(id);generations.remove(id)
+        observed.remove(id);cosmeticApplied.remove(id);playback.remove(id);probes.remove(id);generations.remove(id)
         views.remove(id)?.let { (it.parent as? ViewGroup)?.removeView(it);it.destroy() }
         tabs=tabs.filter {it.id!=id}
         if(current==id)current=tabs.last().id
@@ -159,6 +184,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     // Poll the currentSrc of the actual player; keep each played quality until navigation.
     fun capturePlayback(onResult:()->Unit={}){
         val active=views[current]?:return onResult()
+        applyCosmetic(active,current)
         val tab=current
         val generation=generations[tab]?:0
         val request=MediaRequestContext(publicOrigin(active.url),active.settings.userAgentString)
@@ -176,17 +202,32 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                   const area=Math.max(0,r.width)*Math.max(0,r.height);
                   const active=!e.paused||e.currentTime>0;
                   if(e.tagName==='VIDEO'&&area<2500&&!active)return;
-                  const poster=e.poster||meta('og:image')||'';
+                  const poster=e.poster||'';
+                  let frame='';
+                  if(e.tagName==='VIDEO'&&e.readyState>=2&&e.videoWidth&&e.videoHeight){
+                    try{
+                      if(!e.__downloaderFrame||e.__downloaderFrame.src!==src){
+                        const c=doc.createElement('canvas');c.width=160;c.height=Math.max(1,Math.round(160*e.videoHeight/e.videoWidth));
+                        if(c.height<=320){c.getContext('2d').drawImage(e,0,0,c.width,c.height);
+                          e.__downloaderFrame={src,frame:c.toDataURL('image/jpeg',0.65)};}
+                      }
+                      frame=e.__downloaderFrame?.frame||'';
+                    }catch(x){e.__downloaderFrame={src,frame:''};}
+                  }
                   let thumbnail='';try{thumbnail=poster?new URL(poster,doc.baseURI).href:'';}catch(x){}
                   picks.push({url:src,title:e.getAttribute('title')||meta('og:title')||doc.title||'',
-                    thumbnail,duration:Number.isFinite(e.duration)?e.duration:null,
+                    thumbnail,frame,ogImage:meta('og:image'),duration:Number.isFinite(e.duration)?e.duration:null,
                     width:e.videoWidth||null,height:e.videoHeight||null,kind:e.tagName==='VIDEO'?'Video':'Audio',
-                    score:(active?100000000:0)+Math.min(area,10000000)+(Number.isFinite(e.duration)?Math.min(e.duration,100000)*10:0)});
+                    score:(e.tagName==='VIDEO'?1000000000:0)+(Number.isFinite(e.duration)&&e.duration>=60?200000000:0)+(active?10000000:0)+Math.min(area,1000000)+(Number.isFinite(e.duration)?Math.min(e.duration,100000)*10:0)});
                 });
                 doc.querySelectorAll('iframe').forEach(frame=>{try{if(frame.contentDocument)scan(frame.contentDocument,depth+1);}catch(x){}});
               };
               scan(document,0);
               picks.sort((a,b)=>b.score-a.score);
+              const top=picks[0];
+              if(top&&!top.thumbnail&&!top.frame&&top.ogImage&&top.duration>=60){
+                try{top.thumbnail=new URL(top.ogImage,document.baseURI).href;}catch(x){}
+              }
               return JSON.stringify(picks.slice(0,1));
             })()
         """.trimIndent()){result->
@@ -199,12 +240,12 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                     val link=validatedUrl(obj.optString("url"))?:continue
                     if(AdBlock.blocked(link,AdBlock.host(active.url.orEmpty()),settings))continue
                     val kind=mediaFormat(link).takeIf{it in listOf("Video","Audio","HLS","DASH")}?:obj.optString("kind","Video")
-                    val entry=MediaLinkResult(link,kind,title=obj.optString("title").take(250),thumbnail=validatedUrl(obj.optString("thumbnail")),
+                    val entry=MediaLinkResult(link,kind,title=obj.optString("title").take(250),thumbnail=validatedUrl(obj.optString("thumbnail")),thumbnailFrame=obj.optString("frame").takeIf{it.startsWith("data:image/jpeg;base64,")&&it.length<80000},
                         duration=obj.optDouble("duration").takeIf{it.isFinite()&&it>0},width=obj.optInt("width").takeIf{it>0},
                         height=normalizedHeight(obj.optInt("height").takeIf{it>0}),playback=true,request=request)
                     // Never replace known dimensions with transient unknown metadata during a quality switch.
                     val old=history[link]
-                    history[link]=entry.copy(duration=entry.duration?:old?.duration,height=entry.height?:old?.height,width=entry.width?:old?.width)
+                    history[link]=entry.copy(duration=entry.duration?:old?.duration,height=entry.height?:old?.height,width=entry.width?:old?.width,thumbnail=entry.thumbnail?:old?.thumbnail,thumbnailFrame=entry.thumbnailFrame?:old?.thumbnailFrame)
                     if(history.size>12)history.remove(history.keys.first())
                 }
             }
@@ -229,7 +270,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
             onResult(candidates.values.take(24))
         }
     }
-    fun close(){closed=true;views.values.forEach{(it.parent as? ViewGroup)?.removeView(it);it.destroy()};views.clear();observed.clear();playback.clear();generations.clear()}
+    fun close(){closed=true;views.values.forEach{(it.parent as? ViewGroup)?.removeView(it);it.destroy()};views.clear();observed.clear();playback.clear();probes.clear();generations.clear()}
 }
 
 
@@ -241,6 +282,7 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
     var dialog by remember {mutableStateOf("")}
     var candidates by remember {mutableStateOf(emptyList<MediaLinkResult>())}
     var detecting by remember {mutableStateOf(false)}
+    var lastToken by remember {mutableStateOf<Pair<Int,Int>?>(null)}
     var preview by remember {mutableStateOf<MediaLinkResult?>(null)}
     val clipboard=LocalClipboardManager.current
     val focus=androidx.compose.ui.platform.LocalFocusManager.current
@@ -248,17 +290,40 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
     var mediaCount by remember {mutableIntStateOf(0)}
     val scope=rememberCoroutineScope()
     LaunchedEffect(url,browser.activeId){while(true){if(url.isNotBlank())browser.capturePlayback{mediaCount=browser.mediaCount()};delay(1100)}}
-    fun detect(){if(!detecting){detecting=true;candidates=emptyList();dialog="Media";browser.detect{raw->scope.launch {
-        try {
-            val limit=Semaphore(3)
-            suspend fun verify(items:List<MediaLinkResult>)=coroutineScope{items.map{item->async(Dispatchers.IO){limit.withPermit{MediaProbe.enrich(item)}}}.map{it.await()}}
-            val primary=verify(raw.filter{it.playback}.take(12))
-            val usable=primary.filter{it.verified}
-            val fallback=if(usable.isEmpty())verify(raw.filterNot{it.playback}.take(10)).filter{it.verified}else emptyList()
-            val unique=(usable+fallback).distinctBy{(it.finalUrl?:it.url) to it.height}
-            candidates=unique+primary.filterNot{it.verified}.take(2)
-        }finally{detecting=false}
-    }}}}
+    fun detect(force:Boolean=false){
+        if(detecting)return
+        if(force)browser.clearProbes()
+        detecting=true;dialog="Media"
+        val token=browser.pageToken()
+        if(lastToken!=token){candidates=emptyList();lastToken=token}
+        browser.detect{raw->scope.launch {
+            try{
+                val limit=Semaphore(3)
+                suspend fun verify(items:List<MediaLinkResult>)=coroutineScope{
+                    items.map{item->
+                        val cached=browser.cachedProbe(token,item)
+                        async {
+                            val result=cached?:withContext(Dispatchers.IO){limit.withPermit{MediaProbe.enrich(item)}}
+                            if(cached==null)browser.rememberProbe(token,item,result)
+                            result
+                        }
+                    }.map{it.await()}
+                }
+                // When a player source is known, do not substitute an unrelated background clip.
+                val players=raw.filter{it.playback}
+                val longest=players.mapNotNull{it.duration}.maxOrNull()?:0.0
+                // Keep the long-form player and its qualities ahead of short secondary clips.
+                val sources=players.filter{longest<120||it.duration==null||it.duration>=minOf(60.0,longest*0.2)}.take(12)
+                val checked=if(sources.isNotEmpty())verify(sources)
+                    else verify(raw.filterNot{it.playback}.take(10)).filter{it.verified}
+                if(token==browser.pageToken()){
+                    candidates=checked.distinctBy{Triple(it.finalUrl?:it.url,it.width,it.height)}
+                        .sortedWith(compareByDescending<MediaLinkResult>{it.playback}
+                            .thenByDescending{it.duration?:0.0}.thenByDescending{it.verified})
+                }
+            }finally{detecting=false}
+        }}
+    }
     BackHandler(url.isNotEmpty()){if(!browser.back())browser.home()}
     Column(Modifier.fillMaxSize()) {
         Surface(color=MaterialTheme.colorScheme.surfaceContainer,contentColor=MaterialTheme.colorScheme.onSurface) {
@@ -354,11 +419,11 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
                         }
                     }
                     "Media" -> {
-                        if(detecting){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Checking actual video sources…",style=MaterialTheme.typography.bodySmall)}
+                        if(detecting){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Checking new media sources…",style=MaterialTheme.typography.bodySmall)}
                         else if(candidates.isEmpty()) Text("No verified media found. Play the video or switch quality, then scan again.")
-                        else Text("${candidates.count{it.verified}} verified media sources",style=MaterialTheme.typography.bodySmall)
+                        else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("${candidates.count{it.verified}} verified media sources",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall);TextButton(onClick={detect(true)}){Text("Rescan")}}
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                            items(candidates,key={it.url}){item->
+                            items(candidates,key={it.url+":"+it.height}){item->
                                 MediaResultCard(item,onDownload={dialog="";onVerifiedDownload(it)},onPreview={preview=it},onStream={link,title,request->dialog="";onStream(link,title,request)})
                             }
                         }
@@ -386,7 +451,10 @@ private fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->U
     GlassPanel(Modifier.fillMaxWidth(),18){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
-                if(enriched.thumbnail!=null) AsyncImage(model=enriched.thumbnail,contentDescription="Media thumbnail",
+                val frame=remember(enriched.thumbnailFrame){runCatching{enriched.thumbnailFrame?.substringAfter(",")?.let{android.util.Base64.decode(it,android.util.Base64.DEFAULT)}?.let{BitmapFactory.decodeByteArray(it,0,it.size)}}.getOrNull()}
+                var posterFailed by remember(enriched.thumbnail){mutableStateOf(false)}
+                if(frame!=null&&(enriched.thumbnail==null||posterFailed)) androidx.compose.foundation.Image(bitmap=frame.asImageBitmap(),contentDescription="Media thumbnail",modifier=Modifier.width(106.dp).height(72.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
+                else if(enriched.thumbnail!=null&&!posterFailed) AsyncImage(model=enriched.thumbnail,contentDescription="Media thumbnail",onError={posterFailed=true},
                     modifier=Modifier.width(106.dp).height(72.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
                 else Surface(Modifier.width(94.dp).height(68.dp),shape=RoundedCornerShape(12.dp),
                     color=MaterialTheme.colorScheme.primary.copy(alpha=0.15f)){

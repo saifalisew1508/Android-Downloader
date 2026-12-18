@@ -51,6 +51,18 @@ object AdBlock {
         "pubmatic.com","openx.net","adform.net","scorecardresearch.com","zedo.com","popads.net","popcash.net",
         "exoclick.com","trafficjunky.net","adsterra.com","propellerads.com")
     private val cache=ConcurrentHashMap<FilterProfile,Map<String,List<DomainRule>>>()
+    private val cosmetics=ConcurrentHashMap<FilterProfile,List<CosmeticRule>>()
+    private val revisions=java.util.concurrent.atomic.AtomicLong(0)
+    fun revision()=revisions.get()
+    private fun compileCosmetic(text:String)=text.lineSequence().mapNotNull(::parseCosmeticRule).distinct().take(30000).toList()
+    fun cosmeticCss(host:String,settings:AppSettings):String{
+        if(!settings.adBlock||!settings.cosmeticAds||host.isBlank()||settings.values("ad_exceptions").any{match(host,it)})return ""
+        val applicable=FilterProfile.entries.filter{settings.filterEnabled(it)}.flatMap{cosmetics[it].orEmpty()}.filter{it.applies(host)}
+        val exceptions=applicable.filter{it.exception}.map{it.selector}.toSet()
+        val basic=listOf("ins.adsbygoogle","[data-ad-slot]","[data-ad-client]","iframe[src*='doubleclick.net']")
+        return (applicable.filterNot{it.exception}.sortedByDescending{it.domains.isNotEmpty()}.map{it.selector}+basic)
+            .distinct().filterNot{it in exceptions}.take(2500).joinToString("\n"){it+" {display:none!important;}"}
+    }
     private const val MAX_BYTES=8*1024*1024
     private fun file(context:Context,profile:FilterProfile)=AtomicFile(java.io.File(context.filesDir,"filter-${profile.name}.txt"))
     private fun compile(text:String)=text.lineSequence().mapNotNull(::parseDomainRule).distinct().take(150000).groupBy{it.domain}
@@ -60,6 +72,7 @@ object AdBlock {
         val content=runCatching{file(context,profile).readFully().takeIf{it.size<=MAX_BYTES}?.toString(Charsets.UTF_8)}.getOrNull()?:return 0
         val compiled=compile(content)
         cache.putIfAbsent(profile,compiled)
+        cosmetics.putIfAbsent(profile,compileCosmetic(content));revisions.incrementAndGet()
         return ruleCount(profile)
     }
     fun refresh(context:Context,profile:FilterProfile):Int = synchronized(profile) {
@@ -86,6 +99,7 @@ object AdBlock {
         val stream=atomic.startWrite()
         try{stream.write(out.toByteArray());atomic.finishWrite(stream)}catch(e:Exception){atomic.failWrite(stream);throw e}
         cache[profile]=compiled
+        cosmetics[profile]=compileCosmetic(content);revisions.incrementAndGet()
         count
     }
     fun host(url:String):String=runCatching{Uri.parse(url).host.orEmpty().lowercase().trimEnd('.')}.getOrDefault("")
@@ -111,4 +125,28 @@ object AdBlock {
         return denied||(external&&(builtIn+settings.values("ad_custom")).any{match(host,it)})
     }
     fun response()=WebResourceResponse("text/plain","UTF-8",ByteArrayInputStream(ByteArray(0)))
+}
+
+// Apply a conservative subset of ordinary CSS hiding rules, never scriptlets.
+internal data class CosmeticRule(val domains:List<String>,val selector:String,val exception:Boolean) {
+    fun applies(host:String):Boolean {
+        val positive=domains.filterNot{it.startsWith("~")}
+        val negative=domains.filter{it.startsWith("~")}.map{it.removePrefix("~")}
+        fun matches(domain:String)=host==domain||host.endsWith("."+domain)
+        return negative.none(::matches)&&(positive.isEmpty()||positive.any(::matches))
+    }
+}
+internal fun parseCosmeticRule(line:String):CosmeticRule?{
+    val exception=line.contains("#@#")
+    val marker=if(exception)"#@#" else "##"
+    if(!line.contains(marker))return null
+    val domains=line.substringBefore(marker).split(',').map{it.trim().lowercase()}.filter{it.isNotEmpty()}
+    if(domains.any{!it.removePrefix("~").matches(Regex("[a-z0-9.-]+"))})return null
+    val selector=line.substringAfter(marker).trim()
+    if(selector.isEmpty()||selector.length>180||selector.contains(':')||selector.contains(',')||
+        selector.any{it in "{};@<>"||it.isISOControl()}||selector.startsWith("+")||selector.startsWith("^"))return null
+    // Only class/id selectors and narrowly scoped attribute selectors. No plain video/body hiding.
+    if(!selector.contains('.')&&!selector.contains('#')&&!selector.contains('['))return null
+    if(selector.contains("url(",true))return null
+    return CosmeticRule(domains,selector,exception)
 }

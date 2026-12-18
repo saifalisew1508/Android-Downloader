@@ -77,6 +77,8 @@ class DownloadEngine(private val context: Context) {
 
     fun remove(id: Long) { if(id<0)streams.remove(id)else manager.remove(id) }
 
+    fun localUri(id:Long):Uri?=if(id<0)streams.get(id)?.optString("output")?.takeIf{it.isNotBlank()}?.let(Uri::parse) else manager.getUriForDownloadedFile(id)
+
     fun open(id: Long) {
         if(id<0){streams.open(id);return}
         val uri = manager.getUriForDownloadedFile(id) ?: error("Downloaded file unavailable")
