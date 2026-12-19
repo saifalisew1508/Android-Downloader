@@ -14,6 +14,22 @@ class MediaHttpTest {
         try{test("http://127.0.0.1:${server.address.port}/media.mp4")}finally{server.stop(0)}
     }
 
+    @Test fun queryOnlyRedirectKeepsFilenameAndEscapes(){
+        withServer({e->
+            if(e.requestURI.rawQuery==null){
+                e.responseHeaders.add("Location","?part=a%2Bb&v=1")
+                e.sendResponseHeaders(302,-1)
+            }else if(e.requestURI.rawQuery=="part=a%2Bb&v=1"){
+                e.responseHeaders.add("Content-Type","video/mp4")
+                e.sendResponseHeaders(200,12)
+                e.responseBody.write(byteArrayOf(0,0,0,12,102,116,121,112,105,115,111,109))
+            }else e.sendResponseHeaders(400,-1)
+        }){url->
+            val result=MediaProbe.enrich(MediaLinkResult(url,"Video",playback=true))
+            assertTrue(result.failure,result.verified)
+            assertEquals(url+"?part=a%2Bb&v=1",result.finalUrl)
+        }
+    }
     @Test fun forbiddenIsNotRetriedAndClearsStaleVerification(){
         val calls=AtomicInteger()
         withServer({e->calls.incrementAndGet();e.sendResponseHeaders(403,-1)}){url->

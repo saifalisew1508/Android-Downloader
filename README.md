@@ -1,29 +1,22 @@
 # Android Downloader
 
-A native Android all-in-one download manager in development.
+## 0.12.0 • Browser and Android distribution
 
-## First milestone
+The GeckoView browser opens with a compact toolbar, selectable search provider, editable shortcuts and separate private tabs. Open the three-dot menu for downloads and settings. Use Extensions for signed Mozilla add-ons or More → Secure DNS for browser DNS. The Passwords shortcut opens Android settings. Firefox account sync is not integrated.
 
-- Download direct HTTP/HTTPS links, including videos, audio, images, documents and other files.
-- Paste links or share text links from other Android apps.
-- Background transfers, progress, system download notifications and persistent history.
-- Filter by status or media type; retry failures, cancel active downloads, open completed files.
-- Save to the public Downloads directory using Android DownloadManager.
-- Material 3 UI, automatic light/dark mode.
+Play a permitted video, then tap the movable media button. Observed qualities are retained in each page session. Successful and failed probes are cached until reload, navigation or Rescan. Media discovery ignores recognized ad containers and blocked domains. Direct downloads and clear muxed VOD HLS are supported. Separate-track DASH, live or protected streams and server-denied downloads are not supported. Local MP4 conversion depends on device codecs.
 
-This version does not extract media from web pages, bypass DRM, or support manual pause/resume or parallel segmented transfers. Use it only for files you are authorized to download.
+### Build and test
 
-## Build
+Use Gradle 9.6.0, JDK 17 and Android SDK 37.2. Minimum API 29, target 36.
 
-Android Studio / Gradle 8.9, JDK 17, Android SDK 35. Minimum Android 10 (API 29).
+- Run `node scripts/media-bridge.test.cjs` for the simulated media player.
+- Run `gradle -PdeviceApks :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest` then `python3 scripts/device_apks.py`. Each test APK must include one Gecko engine. Choose arm64-v8a, armeabi-v7a or x86_64. The workflow captures six emulator screenshots separately.
+- Run `gradle :app:bundleRelease` without the test property for the R8-optimized Play bundle. CI uses bundletool to validate it and estimate compressed delivery sizes. Neither the bundle size nor an extracted universal APK represents a single device download.
+- The CI AAB is unsigned. Sign a release with your private upload key using Android Studio Generate Signed Bundle or `jarsigner` before Play Console upload. Keep keys and passwords outside source control. The temporary key used for size measurement never signs the upload bundle. Retain the corresponding mapping file for debugging.
+- Verify the signed bundle on a Play internal test track including a 16 KB page-size device before rollout. No automated publication occurs.
 
-Run `gradle :app:testDebugUnitTest :app:assembleDebug`. The APK is at `app/build/outputs/apk/debug/app-debug.apk`. The Android Build workflow runs the same tasks and uploads the debug APK.
-
-## Next milestones
-
-- User-configurable download destinations and transfer limits.
-- Link source adapters for authorized media downloads.
-- Resumable segmented transfer engine, browser integration and further media tools.
+## Earlier versions
 
 ## 0.2.0: browser and glass interface
 

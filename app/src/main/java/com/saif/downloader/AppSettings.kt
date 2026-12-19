@@ -153,12 +153,12 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Browser privacy",style=MaterialTheme.typography.titleLarge)
-                if(settings.geckoEnabled)Text("For Gecko add-ons and encrypted browser DNS, use Browser menu → Extensions / Secure DNS. The filter rules below apply only to legacy WebView.",style=MaterialTheme.typography.bodySmall)
-                PreferenceRow("Block website ads","Blocks known advertising network requests",adBlock,{adBlock=it;settings.adBlock=it})
+                if(settings.geckoEnabled)Text("Use Menu → Extensions to block ads on websites. Menu → More → Secure DNS sets browser DNS. The lists below filter detected media and legacy WebView requests.",style=MaterialTheme.typography.bodySmall)
+                PreferenceRow(if(settings.geckoEnabled)"Filter ad media" else "Block website ads","Exclude known advertising networks",adBlock,{adBlock=it;settings.adBlock=it})
                 StoredToggle("Restore last opened tabs","Restore web addresses on startup",settings.restoreTabs){settings.restoreTabs=it;onRestoreTabs()}
                 StoredToggle("Allow browser to open other apps","Only user-tapped supported external links",settings.externalApps){settings.externalApps=it}
                 if(adBlock) {
-                PreferenceRow("Hide ad elements","Apply supported EasyList cosmetic rules",cosmeticAds,{cosmeticAds=it;settings.cosmeticAds=it})
+                if(!settings.geckoEnabled)PreferenceRow("Hide ad elements","Apply supported EasyList cosmetic rules",cosmeticAds,{cosmeticAds=it;settings.cosmeticAds=it})
                 Text("Filter lists",style=MaterialTheme.typography.titleMedium)
                 Text("Independent network filters; not the browser extensions.",style=MaterialTheme.typography.bodySmall)
                 FilterProfile.entries.forEach{profile->
@@ -270,4 +270,3 @@ private fun PreferenceRow(title:String,description:String,checked:Boolean,onChan
         Switch(checked=checked,onCheckedChange=onChange)
     }
 }
-

@@ -295,7 +295,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(String,String,MediaRequestContext)->Unit,onSettings:()->Unit,onVerifiedDownload:(MediaLinkResult)->Unit) {
+fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)->Unit,onStream:(String,String,MediaRequestContext)->Unit,onSettings:()->Unit,onVerifiedDownload:(MediaLinkResult)->Unit) {
     var address by remember(browser.activeId,browser.url){mutableStateOf(browser.url)}
     var menu by remember {mutableStateOf(false)}
     var dialog by remember {mutableStateOf("")}
@@ -374,6 +374,7 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
                         DropdownMenuItem(text={Text("History")},onClick={dialog="History";menu=false})
                         DropdownMenuItem(text={Text(if(browser.desktop)"Mobile site" else "Desktop site")},onClick={browser.toggleDesktop();menu=false})
                         if(url.isNotBlank())DropdownMenuItem(text={Text(if(browser.adAllowed())"Block ads on this site"else "Allow ads on this site")},onClick={browser.toggleSiteAds();menu=false})
+                        DropdownMenuItem(text={Text("Downloads")},onClick={menu=false;onDownloads()})
                         DropdownMenuItem(text={Text("Settings")},onClick={menu=false;onSettings()})
                     }
                 }
@@ -518,8 +519,6 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
             when {
                 !enriched.verified -> {
                     Text("Unavailable: "+(enriched.failure?:"Media response could not be verified"),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-                    if(enriched.failure?.startsWith("HTTP 403")==true||enriched.failure?.startsWith("HTTP 401")==true)
-                        Text("Playback access does not automatically permit file downloads. Use the website's authorized download option if available.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 enriched.isProtected -> Text("Protected or encrypted stream · not downloadable.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="DASH" -> Text("DASH merging is not yet supported.",style=MaterialTheme.typography.bodySmall)
@@ -532,4 +531,3 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
         }
     }
 }
-

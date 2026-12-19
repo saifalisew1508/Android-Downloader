@@ -30,6 +30,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+      - run: node scripts/media-bridge.test.cjs
       - run: gradle :app:testDebugUnitTest :app:assembleDebug -PdeviceApks :app:assembleDebugAndroidTest --no-daemon
       - name: Verify native payloads
         run: python3 scripts/device_apks.py

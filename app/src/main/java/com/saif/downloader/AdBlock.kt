@@ -50,7 +50,7 @@ object AdBlock {
     private val builtIn=setOf("doubleclick.net","googlesyndication.com","googleadservices.com","adservice.google.com",
         "adnxs.com","taboola.com","outbrain.com","criteo.com","criteo.net","adsrvr.org","rubiconproject.com",
         "pubmatic.com","openx.net","adform.net","scorecardresearch.com","zedo.com","popads.net","popcash.net",
-        "exoclick.com","trafficjunky.net","adsterra.com","propellerads.com")
+        "exoclick.com","trafficjunky.net","adsterra.com","propellerads.com","sacdnssedge.com")
     private val cache=ConcurrentHashMap<FilterProfile,Map<String,List<DomainRule>>>()
     private val cosmetics=ConcurrentHashMap<FilterProfile,List<CosmeticRule>>()
     private val revisions=java.util.concurrent.atomic.AtomicLong(0)

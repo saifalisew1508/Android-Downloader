@@ -85,6 +85,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 for(i in 0 until minOf(array.length(),12)){
                     val item=array.optJSONObject(i)?:continue
                     val link=validatedUrl(item.optString("url"))?:continue
+                    if(AdBlock.blocked(link,AdBlock.host(tab.url),settings))continue
                     val type=if(item.optString("type")=="HLS"||mediaSuffix(link)=="m3u8")"HLS" else if(mediaSuffix(link)=="mpd")"DASH" else "Video"
                     val height=normalizedHeight(item.optInt("height").takeIf{it>0})
                     val width=item.optInt("width").takeIf{it>0}
@@ -110,7 +111,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         session.navigationDelegate=object:GeckoSession.NavigationDelegate{
             override fun onLocationChange(session:GeckoSession,url:String?,perms:MutableList<GeckoSession.PermissionDelegate.ContentPermission>,hasUserGesture:Boolean){
                 val next=url?.takeUnless{it=="about:blank"}.orEmpty()
-                if(tab.url!=next){tab.sources.clear();tab.cache.clear();tab.generation++}
+                if(tab.url!=next){tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
                 tab.url=next
                 if(!privateMode&&settings.historyEnabled&&validatedUrl(next)!=null&&(settings.searchHistory||searchEngines.values.none{next.startsWith(it)}))settings.save("history",listOf(next)+settings.values("history"))
                 persist()
@@ -131,10 +132,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val input=value.trim();if(input.isEmpty())return
         val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: (searchEngines[engine]?:searchEngines.getValue("Google"))+Uri.encode(input)
         if(!current.privateMode&&settings.searchHistory&&searchEngines.values.any{target.startsWith(it)})settings.save("searches",listOf(input)+settings.values("searches"))
-        current.sources.clear();current.cache.clear();current.generation++;current.url=target;current.session.loadUri(target);persist()
+        current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url=target;current.session.loadUri(target);persist()
     }
-    fun home(){current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
-    fun reload(){current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
+    fun home(){current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
+    fun reload(){current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
     fun closeTab(index:Int){
         if(tabs.size==1)newTab()
         val old=tabs[index]
@@ -158,13 +159,14 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
     var busy by remember(tab){mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     fun find(force:Boolean=false){
-        if(busy)return
+        if(busy){dialog="Media";return}
         if(force)tab.cache.clear()
         dialog="Media"
         val generation=tab.generation
-        val observed=tab.sources.values.sortedByDescending{it.duration?:0.0}.take(12)
+        val observed=tab.sources.values.filterNot{AdBlock.blocked(it.url,AdBlock.host(tab.url),settings)}
+            .sortedByDescending{it.duration?:0.0}.take(12)
         val ready=observed.mapNotNull{tab.cache.get(it)}
-        results=ready
+        results=ready.distinctBy{Triple(it.finalUrl?:it.url,it.width,it.height)}
         if(ready.size==observed.size)return
         busy=true
         scope.launch{

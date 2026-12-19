@@ -99,7 +99,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             val code=try{c.responseCode}catch(e:Exception){c.disconnect();throw e}
             if(code in 300..399){
                 val next=c.getHeaderField("Location");c.disconnect()
-                current=next?.let{validatedUrl(URI(current).resolve(it).toString())}?:error("Invalid redirect")
+                current=resolveMediaRedirect(current,next)?:error("Invalid redirect")
             } else {
                 if(code !in 200..299){c.disconnect();throw MediaHttpException(code)}
                 return c

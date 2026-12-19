@@ -22,11 +22,9 @@ object MediaProbe {
             try {
                 val code=c.responseCode
                 if(code in 300..399) {
-                    val next=c.getHeaderField("Location")?.let{URI(url).resolve(it).toString()}
+                    val next=c.getHeaderField("Location")
                     c.disconnect()
-                    val target=next?.let(::validatedUrl)?:return null
-                    if(url.startsWith("https:",true)&&target.startsWith("http:",true))return null
-                    url=target
+                    url=resolveMediaRedirect(url,next)?:return null
                 } else return c
             } catch(e:Exception){c.disconnect();throw e}
         }
@@ -157,4 +155,3 @@ object MediaProbe {
         return if(valid)MediaLinkResult(base,"DASH",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true)else null
     }
 }
-

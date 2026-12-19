@@ -111,8 +111,9 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             val tint=if(tab.privateMode)Color.White else colors.onBackground
             if(!home)IconButton(onClick={browser.newTab(privateMode=tab.privateMode)}){Icon(Icons.Default.Add,"New tab",tint=tint)}
             IconButton(onClick={
+                val page=tab.url
                 if(!home&&!tab.privateMode)view?.capturePixels()?.accept({image->
-                    if(image!=null&&tab in browser.tabs)tab.previewImage=android.graphics.Bitmap.createScaledBitmap(image,240,(240f*image.height/image.width).toInt().coerceIn(1,480),true)
+                    if(image!=null&&tab in browser.tabs&&page==tab.url)tab.previewImage=android.graphics.Bitmap.createScaledBitmap(image,240,(240f*image.height/image.width).toInt().coerceIn(1,480),true)
                 },{})
                 open("Tabs")
             },modifier=Modifier.semantics{contentDescription="Tabs"}){

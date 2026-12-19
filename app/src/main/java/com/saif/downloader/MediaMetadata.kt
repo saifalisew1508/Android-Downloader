@@ -108,3 +108,12 @@ internal class PageProbeCache {
     }
     fun clear()=entries.clear()
 }
+
+internal fun resolveMediaRedirect(url:String,location:String?):String? {
+    if(location.isNullOrBlank())return null
+    // URI.resolve drops the filename for a query-only reference.
+    val target=if(location.startsWith("?"))url.substringBefore('#').substringBefore('?')+location
+        else URI(url).resolve(location).toString()
+    if(url.startsWith("https:",true)&&target.startsWith("http:",true))return null
+    return validatedUrl(target)
+}
