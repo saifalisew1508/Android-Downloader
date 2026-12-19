@@ -63,30 +63,38 @@ class ScreenshotTest {
         tap("Settings")
         tap("Dark")
         tap("Browser")
-        shot("01-browser-dark")
+        shot("01-gecko-home")
+        compose.onNodeWithText("Extensions").performClick()
+        compose.waitUntil(15000){compose.onAllNodesWithText("uBlock Origin").fetchSemanticsNodes().isNotEmpty()}
+        shot("02-real-extensions")
+        instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         compose.onNodeWithContentDescription("Browser menu").performClick()
-        tap("Settings")
-        compose.onNodeWithText("Download location").performScrollTo()
-        shot("02-download-settings")
-        compose.onNodeWithText("Video download location").performScrollTo().performClick()
-        shot("03-storage-dialog")
+        tap("Secure DNS")
+        shot("03-secure-dns")
         tap("Cancel")
-        compose.onNodeWithText("uBlock Origin filters").performScrollTo()
-        shot("04-adblock-options")
-        compose.onNodeWithText("Google DNS").performScrollTo()
-        shot("05-dns-options")
-        compose.onNodeWithText("Auto convert to MP4").performScrollTo()
-        shot("06-auto-convert")
-
+        compose.onNodeWithContentDescription("Browser menu").performClick()
+        tap("Private tab")
+        shot("04-private-tab")
+        compose.onNodeWithContentDescription("Browser menu").performClick()
+        tap("New tab")
+        openFixture()
+        compose.waitUntil(40000){compose.onAllNodesWithContentDescription("Find media").fetchSemanticsNodes().isNotEmpty()}
+        shot("05-gecko-webpage")
+        compose.onNodeWithContentDescription("Find media").performClick()
+        compose.waitUntil(30000){compose.onAllNodesWithText("1 verified media sources").fetchSemanticsNodes().isNotEmpty()}
+        shot("06-gecko-media")
     }
 
     private fun openFixture(){
         compose.onNode(hasSetTextAction()).performTextReplacement("http://127.0.0.1:8765/index.html")
         tap("Go")
-        compose.waitUntil(15000){compose.onAllNodesWithContentDescription("Find media").fetchSemanticsNodes().isNotEmpty()}
+        compose.waitUntil(40000){compose.onAllNodesWithContentDescription("Find media").fetchSemanticsNodes().isNotEmpty()}
     }
 
     @Test fun retainsBothObservedQualities(){
+        compose.onNodeWithContentDescription("Browser menu").performClick()
+        if(compose.onAllNodesWithText("Legacy browser").fetchSemanticsNodes().isNotEmpty())tap("Legacy browser")
+        else instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         openFixture()
         waitForQuality("sample.mp4")
         android.util.Log.i("DownloaderScreenshots","First source loaded")

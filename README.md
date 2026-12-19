@@ -72,3 +72,7 @@ Per-tab, per-page probe cache retains success and failure until navigation or ma
 - Restored tab URLs, user-gesture external app links, independent search/browsing history, clear site data.
 - Selectable EasyList, public uBlock filters, AdGuard DNS filters and Ghostery-style EasyPrivacy tracking filter. These are native rule subsets, not installed extensions. No universal ad-block guarantee.
 - Private DNS provider selection uses Android system settings; copy hostname and apply it there.
+
+### v0.11 — Gecko browser foundation
+The default engine is Mozilla GeckoView (MPL 2.0), with original app branding and UI. Browser menu provides signed AMO XPI installation/permission prompts, add-on enable/disable, remove and options, plus browser-specific encrypted DNS providers. Existing WebView engine is selectable as a compatibility fallback. A privileged built-in extension observes HTML video sources and manifest requests associated with blob playback, and passes bounded metadata to the existing media verification/download engine. DRM, blocked responses and unsupported segmented media are not bypassed. Firefox account sync, extension toolbar popups, password management, and all Firefox Android UI features are not included in this first migration.
+Mozilla GeckoView source and license: https://firefox-source-docs.mozilla.org/mobile/android/geckoview/ and https://www.mozilla.org/MPL/2.0/. Mozilla/Firefox names identify the upstream engine only, not this app's branding.

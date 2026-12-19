@@ -1,0 +1,108 @@
+package com.saif.downloader
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import org.mozilla.geckoview.*
+import android.app.AlertDialog
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
+    val controller=browser.controller
+    val context=LocalContext.current
+    var installed by remember{mutableStateOf<List<WebExtension>>(emptyList())}
+    var status by remember{mutableStateOf("Loading installed extensions…")}
+    var busy by remember{mutableStateOf(false)}
+    fun refresh(){
+        controller.list().accept({list->installed=list.orEmpty().filter{it.id!="media-bridge@android-downloader.local"};busy=false;status=""},{error->busy=false;status=error?.message?:"Could not list extensions"})
+    }
+    fun install(url:String){
+        if(busy)return
+        busy=true;status="Installing signed extension…"
+        controller.install(url,WebExtensionController.INSTALLATION_METHOD_MANAGER).accept({refresh()},{error->busy=false;status="Installation failed: "+(error?.message?:"Unknown error")})
+    }
+    fun permissionDialog(name:String,permissions:Array<out String>,origins:Array<out String>,data:Array<out String>,answer:(Boolean)->Unit){
+        val description=(permissions.toList()+origins.toList()+data.map{"Data: "+it}).joinToString("\n").ifBlank{"No additional permissions listed"}
+        AlertDialog.Builder(context).setTitle("Allow "+name+"?").setMessage(description).setPositiveButton("Allow"){_,_->answer(true)}
+            .setNegativeButton("Deny"){_,_->answer(false)}.setOnCancelListener{answer(false)}.show()
+    }
+    DisposableEffect(controller){
+        controller.setPromptDelegate(object:WebExtensionController.PromptDelegate{
+            override fun onInstallPromptRequest(extension:WebExtension,permissions:Array<out String>,origins:Array<out String>,dataCollectionPermissions:Array<out String>):GeckoResult<WebExtension.PermissionPromptResponse>{
+                val result=GeckoResult<WebExtension.PermissionPromptResponse>()
+                permissionDialog(extension.metaData?.name?:extension.id,permissions,origins,dataCollectionPermissions){allowed->result.complete(WebExtension.PermissionPromptResponse(allowed,false,false))}
+                return result
+            }
+            override fun onOptionalPrompt(extension:WebExtension,permissions:Array<out String>,origins:Array<out String>,dataCollectionPermissions:Array<out String>):GeckoResult<AllowOrDeny>{
+                val result=GeckoResult<AllowOrDeny>()
+                permissionDialog(extension.metaData?.name?:extension.id,permissions,origins,dataCollectionPermissions){allowed->result.complete(if(allowed)AllowOrDeny.ALLOW else AllowOrDeny.DENY)}
+                return result
+            }
+            override fun onUpdatePrompt(extension:WebExtension,newPermissions:Array<out String>,newOrigins:Array<out String>,newDataCollectionPermissions:Array<out String>):GeckoResult<AllowOrDeny>{
+                val result=GeckoResult<AllowOrDeny>()
+                permissionDialog(extension.metaData?.name?:extension.id,newPermissions,newOrigins,newDataCollectionPermissions){allowed->result.complete(if(allowed)AllowOrDeny.ALLOW else AllowOrDeny.DENY)}
+                return result
+            }
+        })
+        refresh()
+        onDispose{controller.setPromptDelegate(null)}
+    }
+    ModalBottomSheet(onDismissRequest={if(!busy)onClose()}){
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max=560.dp).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            item{Text("Extensions",style=MaterialTheme.typography.headlineSmall);Text("Install signed add-ons from Mozilla Add-ons. Each extension manages its own permissions and filter lists.",style=MaterialTheme.typography.bodySmall)}
+            if(status.isNotBlank())item{Text(status);if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
+            items(installed){ext->
+                val meta=ext.metaData
+                GlassPanel(Modifier.fillMaxWidth()){
+                    Column(Modifier.padding(12.dp)){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Column(Modifier.weight(1f)){Text(meta?.name?:ext.id);Text(meta?.version.orEmpty(),style=MaterialTheme.typography.bodySmall)}
+                            Switch(checked=meta?.enabled==true,enabled=!busy,onCheckedChange={enabled->
+                                busy=true
+                                (if(enabled)controller.enable(ext,WebExtensionController.EnableSource.USER)else controller.disable(ext,WebExtensionController.EnableSource.USER)).accept({refresh()},{e->busy=false;status=e?.message?:"Cannot change extension"})
+                            })
+                        }
+                        Row{
+                            meta?.optionsPageUrl?.let{url->TextButton(onClick={browser.newTab(url);onClose()},enabled=!busy){Text("Options")}}
+                            TextButton(enabled=!busy,onClick={AlertDialog.Builder(context).setTitle("Remove extension?").setPositiveButton("Remove"){_,_->busy=true;controller.uninstall(ext).accept({refresh()},{e->busy=false;status=e?.message?:"Remove failed"})}.setNegativeButton("Cancel",null).show()}){Text("Remove")}
+                        }
+                    }
+                }
+            }
+            item{Text("Recommended",style=MaterialTheme.typography.titleLarge)}
+            items(listOf("uBlock Origin" to "ublock-origin","Ghostery" to "ghostery","AdGuard AdBlocker" to "adguard-adblocker")){(name,slug)->
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f));Button(enabled=!busy&&installed.none{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},onClick={install("https://addons.mozilla.org/firefox/downloads/latest/"+slug+"/latest.xpi")}){Text("Install")}}
+            }
+            item{
+                var xpi by remember{mutableStateOf("")}
+                OutlinedTextField(xpi,{xpi=it},label={Text("Mozilla Add-ons signed XPI URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                Button(enabled=!busy&&xpi.startsWith("https://addons.mozilla.org/"),onClick={install(xpi)}){Text("Install from URL")}
+                TextButton(onClick={browser.newTab("https://addons.mozilla.org/android/");onClose()}){Text("Browse Mozilla Add-ons")}
+            }
+        }
+    }
+}
+
+@Composable
+fun GeckoDnsDialog(browser:GeckoBrowser,settings:AppSettings,onClose:()->Unit){
+    val providers=linkedMapOf("System DNS" to "","Cloudflare" to "https://cloudflare-dns.com/dns-query","Google" to "https://dns.google/dns-query","AdGuard" to "https://dns.adguard-dns.com/dns-query","Quad9" to "https://dns.quad9.net/dns-query")
+    var endpoint by remember{mutableStateOf(settings.geckoDns)}
+    var other by remember{mutableStateOf(endpoint !in providers.values)}
+    var error by remember{mutableStateOf("")}
+    androidx.compose.material3.AlertDialog(onDismissRequest=onClose,title={Text("Secure DNS")},text={
+        Column{
+            Text("Encrypted browser DNS. System downloads use Android DNS separately.",style=MaterialTheme.typography.bodySmall)
+            providers.forEach{(title,url)->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(!other&&endpoint==url,{other=false;endpoint=url});Text(title)}}
+            Row(verticalAlignment=Alignment.CenterVertically){RadioButton(other,{other=true;endpoint=""});Text("Other")}
+            if(other)OutlinedTextField(endpoint,{endpoint=it},label={Text("HTTPS resolver URL")},singleLine=true)
+            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+        }
+    },confirmButton={Button(onClick={runCatching{browser.applyDns(endpoint);onClose()}.onFailure{error=it.message?:"Invalid resolver"}}){Text("Apply")}},dismissButton={TextButton(onClick=onClose){Text("Cancel")}})
+}

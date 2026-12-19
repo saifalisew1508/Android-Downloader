@@ -21,9 +21,15 @@ class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("downloader_settings",Context.MODE_PRIVATE)
     private fun flag(key:String,default:Boolean)=prefs.getBoolean(key,default)
     private fun setFlag(key:String,value:Boolean){prefs.edit().putBoolean(key,value).apply()}
+    var geckoEnabled:Boolean
+        get()=flag("gecko_enabled",true)
+        set(v)=setFlag("gecko_enabled",v)
+    var geckoDns:String
+        get()=prefs.getString("gecko_dns","").orEmpty()
+        set(v){prefs.edit().putString("gecko_dns",v).apply()}
     var restoreTabs:Boolean
         get()=flag("restore_tabs",true)
-        set(v){setFlag("restore_tabs",v);if(!v)save("tabs",emptyList())}
+        set(v){setFlag("restore_tabs",v);if(!v){save("tabs",emptyList());save("gecko_tabs",emptyList())}}
     var externalApps:Boolean
         get()=flag("external_apps",false)
         set(v)=setFlag("external_apps",v)
@@ -84,7 +90,7 @@ class AppSettings(context: Context) {
 }
 
 @Composable
-fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, onClearSites:()->Unit={}, onRestoreTabs:()->Unit={}) {
+fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, onClearSites:()->Unit={}, onRestoreTabs:()->Unit={}, onBrowserEngine:(Boolean)->Unit={}, onClearCookies:()->Unit={}, onCookieChange:()->Unit={}) {
     var locationDialog by remember { mutableStateOf<String?>(null) }
     var maxDialog by remember { mutableStateOf(false) }
     var locationVersion by remember { mutableIntStateOf(0) }
@@ -121,6 +127,7 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
                     listOf("System","Light","Dark").forEach { FilterChip(theme==it,{onTheme(it)},{Text(it)}) }
                 }
                 Text("Frosted glass",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                StoredToggle("Gecko browser","Firefox engine with signed WebExtensions and secure DNS; turn off for legacy WebView",settings.geckoEnabled){settings.geckoEnabled=it;onBrowserEngine(it)}
             }
         }
         GlassPanel(Modifier.fillMaxWidth()) {
@@ -146,6 +153,7 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
         GlassPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Browser privacy",style=MaterialTheme.typography.titleLarge)
+                if(settings.geckoEnabled)Text("For Gecko add-ons and encrypted browser DNS, use Browser menu → Extensions / Secure DNS. The filter rules below apply only to legacy WebView.",style=MaterialTheme.typography.bodySmall)
                 PreferenceRow("Block website ads","Blocks known advertising network requests",adBlock,{adBlock=it;settings.adBlock=it})
                 StoredToggle("Restore last opened tabs","Restore web addresses on startup",settings.restoreTabs){settings.restoreTabs=it;onRestoreTabs()}
                 StoredToggle("Allow browser to open other apps","Only user-tapped supported external links",settings.externalApps){settings.externalApps=it}
@@ -187,9 +195,9 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
                 PreferenceRow("Do not save browsing history","Stops recording visited addresses",!history,{history=!it;settings.historyEnabled=!it;if(it)settings.save("history",emptyList())})
                 StoredToggle("Do not save search history","Stops recording search queries",!settings.searchHistory){settings.searchHistory=!it}
                 TextButton(onClick={settings.save("searches",emptyList());notice="Search history cleared"}){Text("Clear search history")}
-                PreferenceRow("Disable cookies globally","Some websites may stop working",!cookies,{cookies=!it;settings.cookies=!it})
+                PreferenceRow("Disable cookies globally","Some websites may stop working",!cookies,{cookies=!it;settings.cookies=!it;onCookieChange()})
                 TextButton(onClick={settings.save("history",emptyList());notice="Browsing history cleared"}) {Text("Clear browsing history")}
-                TextButton(onClick={CookieManager.getInstance().removeAllCookies { notice="Cookies cleared" };CookieManager.getInstance().flush()}) {Text("Clear cookies")}
+                TextButton(onClick={CookieManager.getInstance().removeAllCookies { notice="Cookies cleared" };CookieManager.getInstance().flush();onClearCookies()}) {Text("Clear cookies")}
                 TextButton(onClick={onClearSites();notice="Site data, cache and open tabs cleared"}){Text("Clear all sites")}
                 HorizontalDivider()
                 Text("Private DNS",style=MaterialTheme.typography.titleMedium)

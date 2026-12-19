@@ -461,7 +461,7 @@ fun BrowserPanel(browser:BrowserSession,onDownload:(String)->Unit,onStream:(Stri
 }
 
 @Composable
-private fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->Unit,onPreview:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit) {
+internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->Unit,onPreview:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit) {
     val context=LocalContext.current
     val enriched=item
     var selected by remember(enriched.url){mutableStateOf<MediaVariant?>(null)}
