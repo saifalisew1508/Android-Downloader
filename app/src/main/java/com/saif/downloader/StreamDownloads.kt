@@ -112,8 +112,7 @@ internal suspend fun <T> orderedBatch(items:List<String>,fetch:suspend (String)-
 }
 
 internal fun playlistIdentity(links:List<String>):String =
-    MessageDigest.getInstance("SHA-256").digest(links.joinToString("
-").toByteArray())
+    MessageDigest.getInstance("SHA-256").digest(links.joinToString("\n").toByteArray())
         .joinToString(""){"%02x".format(it)}
 
 internal fun resumeIndex(samePlaylist:Boolean,index:Int,count:Int,recorded:Long,actual:Long):Int =
