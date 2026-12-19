@@ -516,7 +516,11 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                 OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null)enriched.copy(url=quality.url) else enriched)},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
             }
             when {
-                !enriched.verified -> Text("Unavailable: "+(enriched.failure?:"Media response could not be verified"),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                !enriched.verified -> {
+                    Text("Unavailable: "+(enriched.failure?:"Media response could not be verified"),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                    if(enriched.failure?.startsWith("HTTP 403")==true||enriched.failure?.startsWith("HTTP 401")==true)
+                        Text("Playback access does not automatically permit file downloads. Use the website's authorized download option if available.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 enriched.isProtected -> Text("Protected or encrypted stream · not downloadable.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="DASH" -> Text("DASH merging is not yet supported.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="HLS" && enriched.live -> Text("Live stream saving is not supported.",style=MaterialTheme.typography.bodySmall)

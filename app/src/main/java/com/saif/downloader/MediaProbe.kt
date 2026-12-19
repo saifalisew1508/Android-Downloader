@@ -35,7 +35,8 @@ object MediaProbe {
     private fun manifest(url:String,request:MediaRequestContext):Pair<String,String>? {
         val c=open(url,"GET",request)?:return null
         try {
-            if(c.responseCode !in 200..299 || c.contentLengthLong>LIMIT)return null
+            if(c.responseCode !in 200..299)throw MediaHttpException(c.responseCode)
+            if(c.contentLengthLong>LIMIT)return null
             c.inputStream.use { input ->
                 val out=ByteArrayOutputStream();val buffer=ByteArray(8192)
                 while(true){
@@ -76,28 +77,36 @@ object MediaProbe {
         }
     }
     fun enrich(item:MediaLinkResult):MediaLinkResult {
+        // Failure must never retain stale verification, size or a redirect from an earlier scan.
+        fun fail(message:String)=item.copy(verified=false,bytes=null,estimatedBytes=null,finalUrl=null,variants=emptyList(),failure=message)
         return try {
             // Verify the actual response body or media MIME. A URL suffix or successful HEAD alone is insufficient.
-            val c=open(item.url,"GET",item.request,true)?:return item.copy(failure="No HTTP response")
+            var c=open(item.url,"GET",item.request,true)?:return fail("No HTTP response")
+            // A public server can reject an otherwise valid Range request. 416 is not an access denial.
+            // Do not retry 401/403 using different headers, methods, sessions or URLs.
+            if(c.responseCode==416){
+                c.disconnect()
+                c=open(item.url,"GET",item.request,false)?:return fail("No HTTP response")
+            }
             var result=item
             try{
-                if(c.responseCode !in listOf(200,206))return item.copy(failure="HTTP ${c.responseCode}")
+                if(c.responseCode !in listOf(200,206))return fail(mediaHttpFailure(c.responseCode))
                 val type=c.contentType?.substringBefore(';')?.trim()
                 val data=ByteArray(128*1024)
                 var n=0
                 c.inputStream.use{input->
                     while(n<data.size){val read=input.read(data,n,data.size-n);if(read<=0)break;n+=read}
                 }
-                if(n==0)return item.copy(failure="Empty media response")
+                if(n==0)return fail("Empty media response")
                 val signature=detectSignature(data,n)
-                if(signature=="text/html"||type?.startsWith("text/html",true)==true)return item.copy(failure="Source returned HTML instead of video")
+                if(signature=="text/html"||type?.startsWith("text/html",true)==true)return fail("Source returned HTML instead of video")
                 val mime=signature?:type
                 val mp4=if(mime=="video/mp4"||mime=="audio/mp4"||mediaSuffix(item.url)=="mp4")readMp4Header(data,n) else null
-                if(mp4?.fragment==true)return item.copy(failure="Media segment or initialization data, not a standalone file")
-                if(type?.startsWith("application/json",true)==true)return item.copy(failure="Source returned JSON instead of media")
+                if(mp4?.fragment==true)return fail("Media segment or initialization data, not a standalone file")
+                if(type?.startsWith("application/json",true)==true)return fail("Source returned JSON instead of media")
                 if(!item.playback&&mime=="video/mp4"&&signature!="video/mp4"&&mp4?.duration==null)
-                    return item.copy(failure="No standalone MP4 header")
-                val kind=mimeKind(mime)?:return item.copy(failure="Response is not a recognized media file")
+                    return fail("No standalone MP4 header")
+                val kind=mimeKind(mime)?:return fail("Response is not a recognized media file")
                 val size=if(c.responseCode==206)lengthFromRange(c.getHeaderField("Content-Range"))else c.contentLengthLong.takeIf{it>0}
                 result=item.copy(kind=kind,mime=mime,bytes=size,
                     duration=item.duration?:mp4?.duration,width=item.width?:mp4?.width,height=item.height?:mp4?.height,
@@ -112,16 +121,17 @@ object MediaProbe {
                 var live=meta.live
                 if(result.kind=="HLS"&&meta.variants.isNotEmpty()&&!protectedStream){
                     val child=meta.variants.firstNotNullOfOrNull{it.url}?.let{manifest(it,item.request)}?.let{parseHls(it.first,it.second)}
-                    duration=child?.duration?:duration
-                    protectedStream=child?.isProtected==true
-                    live=child?.live==true
+                    if(child==null)return fail("HLS media playlist could not be validated")
+                    duration=child.duration?:duration
+                    protectedStream=protectedStream||child.isProtected
+                    live=child.live
                 }
                 val bw=meta.variants.mapNotNull{it.bandwidth}.maxOrNull()
                 result=result.copy(bytes=null,duration=duration,variants=meta.variants,isProtected=protectedStream,live=live,requiresMuxer=meta.requiresMuxer,
                     verified=true,estimatedBytes=if(duration!=null&&bw!=null&&!live)(duration*bw/8.0).toLong().takeIf{it>0}else null)
             }
             result
-        }catch(e:Exception){item.copy(failure=e.message?.take(140)?:"Source verification failed")}
+        }catch(e:Exception){fail(mediaConnectionFailure(e))}
     }
     private fun parseDash(text:String,base:String):MediaLinkResult? {
         val parser=Xml.newPullParser()

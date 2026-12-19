@@ -156,8 +156,9 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onSettings:()->U
     var results by remember{mutableStateOf<List<MediaLinkResult>>(emptyList())}
     var busy by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
-    fun find(){
+    fun find(force:Boolean=false){
         if(busy)return
+        if(force)tab.cache.clear()
         dialog="Media";busy=true;results=emptyList()
         val generation=tab.generation
         val observed=tab.sources.values.toList().sortedByDescending{it.duration?:0.0}.take(12)
@@ -241,7 +242,13 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onSettings:()->U
     if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""}){
         Column(Modifier.fillMaxWidth().padding(16.dp)){
             Text("Media",style=MaterialTheme.typography.headlineSmall)
-            Text(if(busy)"Checking media sources…"else if(results.isEmpty())browser.bridgeStatus+". Play a video first."else "${results.count{it.verified}} verified media sources")
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text(if(busy)"Checking media sources…"else if(results.isEmpty())browser.bridgeStatus+". Play a video first."else "${results.count{it.verified}} verified media sources",Modifier.weight(1f))
+                if(!busy)TextButton(onClick={find(true)}){Text("Rescan")}
+            }
+            if(!busy&&results.isNotEmpty()&&results.none{it.verified}){
+                Text("No downloadable source verified. Check the source status below.",style=MaterialTheme.typography.bodySmall)
+            }
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 items(results){item->MediaResultCard(item,{dialog="";onVerifiedDownload(it)},{preview=it;dialog=""},{url,title,request->dialog="";onStream(url,title,request)})}

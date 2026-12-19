@@ -101,7 +101,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                 val next=c.getHeaderField("Location");c.disconnect()
                 current=next?.let{validatedUrl(URI(current).resolve(it).toString())}?:error("Invalid redirect")
             } else {
-                if(code !in 200..299){c.disconnect();error("HTTP $code")}
+                if(code !in 200..299){c.disconnect();throw MediaHttpException(code)}
                 return c
             }
         }
@@ -185,7 +185,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         }catch(e:Exception){
             output?.let{runCatching{applicationContext.contentResolver.delete(it,null,null)}}
             if(e is CancellationException)throw e
-            store.update(id){it.put("status",DownloadManager.STATUS_FAILED).put("detail",e.message?.take(180)?:"Stream download failed").remove("output")}
+            store.update(id){it.put("status",DownloadManager.STATUS_FAILED).put("detail",if(e is MediaHttpException)mediaHttpFailure(e.code) else e.message?.take(180)?:"Stream download failed").remove("output")}
             Result.failure()
         }
     }

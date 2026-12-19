@@ -21,6 +21,8 @@ data class Transfer(
         DownloadManager.STATUS_FAILED -> when (reason) {
             DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Not enough storage"
             DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "File already exists"
+            DownloadManager.ERROR_CANNOT_RESUME -> "Transfer cannot resume; request a new permitted download"
+            in 400..599 -> mediaHttpFailure(reason)
             else -> "Failed (code $reason)"
         }
         DownloadManager.STATUS_PAUSED -> "Waiting / paused by system"
