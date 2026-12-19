@@ -27,17 +27,36 @@ class MediaHttpTest {
         }){url->
             val result=MediaProbe.enrich(MediaLinkResult(url,"Video",playback=true))
             assertTrue(result.failure,result.verified)
-            assertEquals(url+"?part=a%2Bb&v=1",result.finalUrl)
+            assertEquals(url+"?part=a%2Bb&v=1",result.transferUrl())
         }
     }
     @Test fun forbiddenIsNotRetriedAndClearsStaleVerification(){
         val calls=AtomicInteger()
         withServer({e->calls.incrementAndGet();e.sendResponseHeaders(403,-1)}){url->
-            val result=MediaProbe.enrich(MediaLinkResult(url,"Video",verified=true,bytes=200,finalUrl=url))
+            val result=MediaProbe.enrich(MediaLinkResult(url,"Video",verified=true,playback=true,bytes=200,finalUrl=url))
             assertFalse(result.verified)
             assertNull(result.bytes)
             assertNull(result.finalUrl)
+            assertEquals(url,result.transferUrl())
             assertTrue(result.failure.orEmpty().startsWith("HTTP 403"))
+            assertEquals(1,calls.get())
+        }
+    }
+
+    @Test fun ordinaryPlayerDownloadWorksWhenPartialMetadataRequestsAreUnsupported(){
+        val calls=AtomicInteger()
+        withServer({e->
+            calls.incrementAndGet()
+            if(e.requestHeaders.getFirst("Range")!=null)e.sendResponseHeaders(403,-1)
+            else{
+                e.responseHeaders.add("Content-Type","video/mp4")
+                e.sendResponseHeaders(200,12)
+                e.responseBody.write(byteArrayOf(0,0,0,12,102,116,121,112,105,115,111,109))
+            }
+        }){url->
+            val result=MediaProbe.enrich(MediaLinkResult(url,"Video",playback=true))
+            assertTrue(result.failure,result.verified)
+            assertEquals(12L,result.bytes)
             assertEquals(1,calls.get())
         }
     }
@@ -54,7 +73,7 @@ class MediaHttpTest {
                 e.responseBody.write(bytes)
             }
         }){url->
-            val result=MediaProbe.enrich(MediaLinkResult(url,"Video",playback=true))
+            val result=MediaProbe.enrich(MediaLinkResult(url,"Video",playback=false))
             assertTrue(result.failure,result.verified)
             assertEquals(16L,result.bytes?:-1L)
             assertEquals(2,calls.get())

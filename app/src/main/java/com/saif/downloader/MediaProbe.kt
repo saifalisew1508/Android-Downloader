@@ -4,7 +4,6 @@ import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URI
 import java.io.ByteArrayOutputStream
 
 // Metadata requests are bounded and never replay cookies, auth headers or DRM requests.
@@ -79,10 +78,13 @@ object MediaProbe {
         fun fail(message:String)=item.copy(verified=false,bytes=null,estimatedBytes=null,finalUrl=null,variants=emptyList(),failure=message)
         return try {
             // Verify the actual response body or media MIME. A URL suffix or successful HEAD alone is insufficient.
-            var c=open(item.url,"GET",item.request,true)?:return fail("No HTTP response")
+            // Player probes use the same ordinary GET as a new file transfer.
+            // Read only a bounded prefix even on servers that return the entire file.
+            val ranged=!item.playback
+            var c=open(item.url,"GET",item.request,ranged)?:return fail("No HTTP response")
             // A public server can reject an otherwise valid Range request. 416 is not an access denial.
             // Do not retry 401/403 using different headers, methods, sessions or URLs.
-            if(c.responseCode==416){
+            if(ranged&&c.responseCode==416){
                 c.disconnect()
                 c=open(item.url,"GET",item.request,false)?:return fail("No HTTP response")
             }
@@ -91,9 +93,11 @@ object MediaProbe {
                 if(c.responseCode !in listOf(200,206))return fail(mediaHttpFailure(c.responseCode))
                 val type=c.contentType?.substringBefore(';')?.trim()
                 val data=ByteArray(128*1024)
+                val hasMetadata=item.playback && item.height!=null && item.duration!=null && item.kind=="Video"
+                val prefixLimit=if(hasMetadata) 8192 else data.size
                 var n=0
                 c.inputStream.use{input->
-                    while(n<data.size){val read=input.read(data,n,data.size-n);if(read<=0)break;n+=read}
+                    while(n<prefixLimit){val read=input.read(data,n,prefixLimit-n);if(read<=0)break;n+=read}
                 }
                 if(n==0)return fail("Empty media response")
                 val signature=detectSignature(data,n)

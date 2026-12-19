@@ -53,6 +53,7 @@ cat > "$fixture/index.html" <<'HTML'
 <style>body{font:18px system-ui;color:#18314b;background:#edf4fa;padding:20px}video{width:100%;border-radius:18px}h1{font-size:25px}</style></head>
 <body><h1>Color motion</h1><video controls preload="metadata" poster="/poster.jpg" src="/sample.mp4"></video><p>Local test clip · 2 seconds · 360p</p></body></html>
 HTML
+sed 's|src="/sample.mp4"|src="/start.mp4"|' "$fixture/index.html" > "$fixture/player.html"
 # WebView media loading needs proper byte-range responses, including on loopback.
 python3 - "$fixture" >/tmp/downloader-fixture.log 2>&1 <<'PYTHON' &
 import os, re, sys
@@ -60,6 +61,14 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 class Handler(SimpleHTTPRequestHandler):
     def send_head(self):
         self.remaining = None
+        if self.path == "/start.mp4":
+            self.send_response(302)
+            self.send_header("Location", "/sample.mp4?quality=360&file=a%2Bb")
+            self.end_headers()
+            return None
+        if self.path.startswith("/sample.mp4?") and self.headers.get("Range") == "bytes=0-131071":
+            self.send_error(403)
+            return None
         path = self.translate_path(self.path)
         match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         if not match or not os.path.isfile(path):
@@ -89,6 +98,8 @@ PYTHON
 server=$!
 for attempt_no in {1..20}; do curl -fsS http://127.0.0.1:8765/index.html -o /dev/null && break; sleep 0.5; done
 curl -fsS http://127.0.0.1:8765/index.html -o /dev/null
+test "$(curl -sSL -H 'Range: bytes=0-131071' -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/start.mp4)" = 403
+echo "Reproduced HTTP 403 on the old metadata request"
 adb reverse tcp:8765 tcp:8765
 adb shell settings put system system_locales en-US || true
 adb shell input keyevent 82
@@ -103,6 +114,9 @@ run_test(){
   grep -q 'OK (1 test)' "$logdir/$method.log"
 }
 run_test captureActualApp
+adb exec-out run-as com.saif.downloader cat files/verified-output.mp4 > "$fixture/downloaded.mp4"
+cmp "$fixture/sample.mp4" "$fixture/downloaded.mp4"
+echo "Downloaded MP4 matches the original byte for byte"
 collect_frames
 test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 6
 # The six screenshots are safely on the host before running the quality-switch regression.

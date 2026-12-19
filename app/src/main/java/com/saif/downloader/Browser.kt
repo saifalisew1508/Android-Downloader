@@ -514,7 +514,7 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
             }
             Text(enriched.url,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(enriched.verified && !enriched.isProtected && enriched.mime?.startsWith("text/html")!=true && enriched.kind in listOf("Video","Audio","HLS","DASH")) {
-                OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null)enriched.copy(url=quality.url) else enriched)},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
+                OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null)enriched.copy(url=quality.url) else enriched.copy(url=enriched.transferUrl()))},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
             }
             when {
                 !enriched.verified -> {
@@ -524,7 +524,7 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                 enriched.kind=="DASH" -> Text("DASH merging is not yet supported.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="HLS" && enriched.live -> Text("Live stream saving is not supported.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="HLS" && enriched.requiresMuxer -> Text("Separate audio/video tracks require a muxer.",style=MaterialTheme.typography.bodySmall)
-                enriched.kind=="HLS" -> Button(onClick={onStream(quality?.url?:enriched.url,enriched.title.ifBlank{"Video"}+(quality?.label?.let{" "+it}?:""),enriched.request)},modifier=Modifier.fillMaxWidth(),enabled=enriched.verified){Text("Download "+(quality?.label?:"video"))}
+                enriched.kind=="HLS" -> Button(onClick={onStream(quality?.url?:enriched.transferUrl(),enriched.title.ifBlank{"Video"}+(quality?.label?.let{" "+it}?:""),enriched.request)},modifier=Modifier.fillMaxWidth(),enabled=enriched.verified){Text("Download "+(quality?.label?:"video"))}
                 enriched.mime?.startsWith("text/html")==true -> Text("This link points to a webpage, not a media file.",style=MaterialTheme.typography.bodySmall)
                 else -> Button(onClick={onDownload(enriched)},modifier=Modifier.fillMaxWidth()){Text("Download file")}
             }

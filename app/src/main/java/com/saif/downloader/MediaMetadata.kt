@@ -117,3 +117,9 @@ internal fun resolveMediaRedirect(url:String,location:String?):String? {
     if(url.startsWith("https:",true)&&target.startsWith("http:",true))return null
     return validatedUrl(target)
 }
+
+// Only a successful verification can replace the original source with a redirect target.
+internal fun MediaLinkResult.transferUrl():String {
+    if(!verified || failure!=null || isProtected || live)return url
+    return finalUrl?.let(::validatedUrl) ?: url
+}
