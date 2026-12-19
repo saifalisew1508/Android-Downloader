@@ -1,0 +1,331 @@
+package com.saif.downloader
+
+import android.content.Intent
+import android.net.Uri
+import android.speech.RecognizerIntent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.viewinterop.AndroidView
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.GeckoSessionSettings
+import kotlin.math.roundToInt
+
+internal val searchEngines=linkedMapOf(
+    "Google" to "https://www.google.com/search?q=",
+    "Bing" to "https://www.bing.com/search?q=",
+    "DuckDuckGo" to "https://duckduckgo.com/?q=",
+    "Perplexity" to "https://www.perplexity.ai/search?q=",
+    "Wikipedia (en)" to "https://en.wikipedia.org/wiki/Special:Search?search="
+)
+
+@Composable
+internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:String,open:(String)->Unit){
+    val tab=browser.current
+    val home=tab.url.isBlank()
+    val colors=MaterialTheme.colorScheme
+    val dark=colors.background.luminance()<0.45f
+    val context=LocalContext.current
+    val focus=LocalFocusManager.current
+    var address by remember(tab,tab.url){mutableStateOf(tab.url)}
+    var engine by remember(tab){mutableStateOf(settings.values("engine").firstOrNull()?:"Google")}
+    var expanded by remember{mutableStateOf(false)}
+    var view by remember{mutableStateOf<GeckoView?>(null)}
+    fun go(value:String){
+        focus.clearFocus()
+        browser.navigate(value,engine)
+        engine=settings.values("engine").firstOrNull()?:"Google"
+    }
+    val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
+        result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let{go(it)}
+    }
+    val backdrop=when{
+        tab.privateMode->Color(0xff39215f)
+        home&&dark->Color(0xff16264c)
+        else->colors.background
+    }
+    if(dialog=="Tabs"){
+        TabGrid(browser){open("")}
+        return
+    }
+    Column(Modifier.fillMaxSize().background(backdrop)){
+        Row(Modifier.fillMaxWidth().padding(6.dp),verticalAlignment=Alignment.CenterVertically){
+            Surface(Modifier.weight(1f),shape=CircleShape,color=colors.surfaceVariant){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Box{
+                        IconButton(onClick={expanded=true},modifier=Modifier.semantics{contentDescription="Search options"}){
+                            if(home)Text(engine.take(1)+"⌄",style=MaterialTheme.typography.titleMedium)
+                            else Icon(Icons.Default.Search,null)
+                        }
+                        DropdownMenu(expanded,{expanded=false}){
+                            Text("This time search in",Modifier.padding(16.dp))
+                            (searchEngines.keys+listOf("Bookmarks","Tabs","History","Search settings")).forEach{name->
+                                DropdownMenuItem(text={Text(name)},onClick={
+                                    expanded=false
+                                    if(name in searchEngines){engine=name;address=""}else open(name)
+                                })
+                            }
+                        }
+                    }
+                    BasicTextField(address,{address=it},modifier=Modifier.weight(1f),singleLine=true,
+                        textStyle=MaterialTheme.typography.bodyLarge.copy(color=colors.onSurface),
+                        cursorBrush=SolidColor(colors.primary),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),
+                        keyboardActions=KeyboardActions(onGo={go(address)}),
+                        decorationBox={inner->Box{if(address.isEmpty())Text(if(engine=="Google")"Search" else engine,color=colors.onSurfaceVariant,maxLines=1);inner()}})
+                    if(address.isNotBlank()&&address!=tab.url)TextButton(onClick={go(address)},contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)){Text("Go")}
+                    else if(home)IconButton(onClick={
+                        runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))}
+                            .onFailure{android.widget.Toast.makeText(context,"Voice search unavailable",0).show()}
+                    }){
+                        Canvas(Modifier.size(22.dp).semantics{contentDescription="Voice search"}){
+                            val w=size.width
+                            val stroke=androidx.compose.ui.graphics.drawscope.Stroke(w*.085f)
+                            drawRoundRect(colors.onSurface,androidx.compose.ui.geometry.Offset(w*.35f,w*.05f),androidx.compose.ui.geometry.Size(w*.3f,w*.53f),androidx.compose.ui.geometry.CornerRadius(w*.15f),style=stroke)
+                            drawArc(colors.onSurface,0f,180f,false,androidx.compose.ui.geometry.Offset(w*.19f,w*.14f),androidx.compose.ui.geometry.Size(w*.62f,w*.62f),style=stroke)
+                            drawLine(colors.onSurface,center.copy(y=w*.76f),center.copy(y=w*.98f),w*.085f)
+                        }
+                    }
+                }
+            }
+            val tint=if(tab.privateMode)Color.White else colors.onBackground
+            if(!home)IconButton(onClick={browser.newTab(privateMode=tab.privateMode)}){Icon(Icons.Default.Add,"New tab",tint=tint)}
+            IconButton(onClick={
+                if(!home&&!tab.privateMode)view?.capturePixels()?.accept({image->
+                    if(image!=null&&tab in browser.tabs)tab.previewImage=android.graphics.Bitmap.createScaledBitmap(image,240,(240f*image.height/image.width).toInt().coerceIn(1,480),true)
+                },{})
+                open("Tabs")
+            },modifier=Modifier.semantics{contentDescription="Tabs"}){
+                Text(browser.tabs.count{it.privateMode==tab.privateMode}.toString(),Modifier.border(1.8.dp,tint,RoundedCornerShape(6.dp)).padding(horizontal=7.dp),color=tint,style=MaterialTheme.typography.labelLarge)
+            }
+            IconButton(onClick={open("Menu")}){Icon(Icons.Default.MoreVert,"Browser menu",tint=tint)}
+        }
+        if(dialog=="Find in page"){
+            var query by remember{mutableStateOf("")}
+            DisposableEffect(tab){onDispose{tab.session.finder.clear()}}
+            Row(verticalAlignment=Alignment.CenterVertically){
+                OutlinedTextField(query,{query=it;if(it.isNotBlank())tab.session.finder.find(it,0)else tab.session.finder.clear()},Modifier.weight(1f),singleLine=true,placeholder={Text("Find in page")})
+                TextButton(onClick={tab.session.finder.find(query,0)},enabled=query.isNotBlank()){Text("Next")}
+                IconButton(onClick={open("")}){Icon(Icons.Default.Close,"Close")}
+            }
+            BackHandler{open("")}
+        }
+        Box(Modifier.fillMaxSize()){
+            if(home)StartPage(browser,settings,dialog,open)
+            else{
+                AndroidView(factory={GeckoView(it).also{v->view=v}},modifier=Modifier.fillMaxSize(),
+                    update={v->if(v.session!=tab.session){v.releaseSession();v.setSession(tab.session)}},
+                    onRelease={it.releaseSession();view=null})
+                if(tab.sources.isNotEmpty())MediaHandle(tab.sources.size){open("Find media")}
+            }
+        }
+    }
+    if(dialog=="Menu")BrowserMenu(browser,settings,open)
+    if(dialog=="Search settings")AlertDialog(onDismissRequest={open("")},title={Text("Default search engine")},text={
+        Column{searchEngines.keys.forEach{name->TextButton(onClick={settings.save("engine",listOf(name));engine=name;open("")}){Text(name)}}}
+    },confirmButton={TextButton(onClick={open("")}){Text("Cancel")}})
+}
+
+@Composable
+private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,open:(String)->Unit){
+    val privateMode=browser.current.privateMode
+    val ink=if(privateMode)Color.White else MaterialTheme.colorScheme.onBackground
+    var shortcuts by remember{mutableStateOf(settings.values("shortcuts"))}
+    val sites=shortcuts.ifEmpty{listOf("https://www.google.com","https://www.ptinews.com","https://mausam.imd.gov.in","https://www.irctc.co.in","https://www.cricbuzz.com","https://www.vegrecipesofindia.com")}
+    var input by remember{mutableStateOf("")}
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),horizontalAlignment=Alignment.CenterHorizontally){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            IconButton(onClick={open("Bookmarks")}){Icon(Icons.Default.Star,"Bookmarks",tint=ink)}
+            IconButton(onClick={browser.newTab(privateMode=!privateMode)}){Icon(if(privateMode)Icons.Default.Home else Icons.Default.Lock,"Switch browsing mode",tint=ink)}
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            Icon(if(privateMode)Icons.Default.Lock else Icons.Default.Search,null,Modifier.size(38.dp),tint=Color(0xffa98afa))
+            Text(if(privateMode)"Private browsing" else "Browse",style=MaterialTheme.typography.headlineMedium,color=ink)
+        }
+        Spacer(Modifier.height(36.dp))
+        if(!privateMode){
+            (sites+"").chunked(4).forEach{line->
+                Row(Modifier.widthIn(max=540.dp).fillMaxWidth()){
+                    line.forEach{url->
+                        val domain=Uri.parse(url).host.orEmpty().removePrefix("www.")
+                        val label=when(domain){
+                            ""->"Add shortcut"
+                            "mausam.imd.gov.in"->"IMD"
+                            "ptinews.com"->"PTI"
+                            "irctc.co.in"->"IRCTC"
+                            "vegrecipesofindia.com"->"Veg Recipes"
+                            else->domain.substringBefore('.').replaceFirstChar{it.uppercase()}
+                        }
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable{if(url.isEmpty())open("Add shortcut")else browser.navigate(url)}.padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                            Box(Modifier.size(58.dp).background(MaterialTheme.colorScheme.surfaceVariant,CircleShape),contentAlignment=Alignment.Center){
+                                if(url.isBlank())Icon(Icons.Default.Add,null,tint=MaterialTheme.colorScheme.onSurface)
+                                else Box(Modifier.size(36.dp).background(listOf(Color(0xff386ed2),Color(0xff008638),Color(0xff5826a3),Color(0xff01786d))[url.hashCode().and(3)],RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){Text(label.take(1),color=Color.White,style=MaterialTheme.typography.titleLarge)}
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(label,color=ink,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                    }
+                    repeat(4-line.size){Spacer(Modifier.weight(1f))}
+                }
+            }
+        }else Text("These tabs are excluded from saved tabs and history. Downloads stay on your device.",color=ink,modifier=Modifier.widthIn(max=420.dp))
+        Spacer(Modifier.height(22.dp))
+        FilledTonalButton(onClick={open("Extensions")}){Icon(Icons.Default.Lock,null,Modifier.size(17.dp));Spacer(Modifier.width(8.dp));Text("Manage protection")}
+    }
+    if(dialog=="Add shortcut")AlertDialog(onDismissRequest={open("")},title={Text("Add shortcut")},text={OutlinedTextField(input,{input=it},singleLine=true,label={Text("Website URL")})},confirmButton={
+        TextButton(onClick={shortcuts=(listOf(input.trim())+sites).distinct().take(16);settings.save("shortcuts",shortcuts);input="";open("")},enabled=validatedUrl(input)!=null){Text("Add")}
+    },dismissButton={TextButton(onClick={open("")}){Text("Cancel")}})
+}
+
+@Composable
+private fun MediaHandle(count:Int,onClick:()->Unit){
+    var x by remember{mutableFloatStateOf(.94f)}
+    var y by remember{mutableFloatStateOf(.94f)}
+    BoxWithConstraints(Modifier.fillMaxSize()){
+        val radius=with(LocalDensity.current){60.dp.toPx()}
+        val w=(constraints.maxWidth-radius).coerceAtLeast(1f)
+        val h=(constraints.maxHeight-radius).coerceAtLeast(1f)
+        FloatingActionButton(onClick=onClick,shape=CircleShape,modifier=Modifier.offset{IntOffset((x*w).roundToInt(),(y*h).roundToInt())}.size(58.dp)
+            .pointerInput(w,h){detectDragGestures{change,delta->change.consume();x=(x+delta.x/w).coerceIn(0f,1f);y=(y+delta.y/h).coerceIn(0f,1f)}}
+            .semantics{contentDescription="Find media"}){
+            BadgedBox(badge={Badge{Text(count.toString())}}){Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(30.dp))}
+        }
+    }
+}
+
+@Composable
+private fun TabGrid(browser:GeckoBrowser,close:()->Unit){
+    var privateMode by remember{mutableStateOf(browser.current.privateMode)}
+    var filter by remember{mutableStateOf("")}
+    BackHandler{close()}
+    Scaffold(floatingActionButton={FloatingActionButton(onClick={browser.newTab(privateMode=privateMode);close()}){Icon(Icons.Default.Add,"New tab")}}){padding->
+        Column(Modifier.padding(padding).padding(12.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                listOf(false,true).forEach{mode->FilterChip(selected=mode==privateMode,onClick={privateMode=mode},label={Text(if(mode)"Private" else "Tabs")},modifier=Modifier.padding(end=8.dp))}
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick=close){Icon(Icons.Default.Close,"Close overview")}
+            }
+            OutlinedTextField(filter,{filter=it},Modifier.fillMaxWidth(),singleLine=true,placeholder={Text("Search tabs")},shape=CircleShape)
+            LazyVerticalGrid(GridCells.Adaptive(144.dp),verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=18.dp)){
+                items(browser.tabs.filter{it.privateMode==privateMode&&(it.title+" "+it.url).contains(filter,true)}){item->
+                    val active=item==browser.current
+                    Surface(onClick={browser.selected=browser.tabs.indexOf(item);close()},shape=RoundedCornerShape(16.dp),border=if(active)BorderStroke(3.dp,MaterialTheme.colorScheme.primary)else null,color=MaterialTheme.colorScheme.surfaceVariant){
+                        Column{
+                            Row(verticalAlignment=Alignment.CenterVertically){
+                                Text(item.title.ifBlank{item.url.ifBlank{"New tab"}},Modifier.weight(1f).padding(start=10.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                IconButton(onClick={browser.closeTab(browser.tabs.indexOf(item))}){Icon(Icons.Default.Close,"Close tab")}
+                            }
+                            Box(Modifier.fillMaxWidth().height(146.dp).background(MaterialTheme.colorScheme.background),contentAlignment=Alignment.Center){
+                                val image=item.previewImage
+                                if(image!=null)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+                                else Icon(if(privateMode)Icons.Default.Lock else Icons.Default.Home,null,Modifier.size(36.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)->Unit){
+    val tab=browser.current
+    val context=LocalContext.current
+    val site=validatedUrl(tab.url)!=null
+    val colors=MaterialTheme.colorScheme
+    var more by remember{mutableStateOf(false)}
+    var extensions by remember{mutableStateOf("")}
+    LaunchedEffect(browser){
+        browser.controller.list().accept({list->extensions=list.orEmpty().filter{it.metaData?.enabled==true&&it.id!="media-bridge@android-downloader.local"}.joinToString(", "){it.metaData?.name?:it.id}},{})
+    }
+    @Composable fun RowScope.action(icon:ImageVector,name:String,enabled:Boolean=true,click:()->Unit){
+        Column(Modifier.weight(1f).clickable(enabled=enabled,onClick=click).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
+            val tint=if(enabled)colors.onSurface else colors.onSurface.copy(alpha=.38f)
+            Icon(icon,null,tint=tint)
+            Spacer(Modifier.height(5.dp))
+            Text(name,style=MaterialTheme.typography.labelSmall,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+    }
+    @Composable fun entry(icon:ImageVector,name:String,detail:String="",click:()->Unit={open(name)}){
+        Row(Modifier.fillMaxWidth().background(colors.surfaceVariant).clickable(onClick=click).padding(horizontal=17.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
+            Icon(icon,null,tint=colors.onSurfaceVariant)
+            Column(Modifier.weight(1f).padding(start=16.dp)){
+                Text(name,style=MaterialTheme.typography.titleMedium)
+                if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            if(name=="Desktop site")Text(if(tab.desktop)"On" else "Off")
+            if(name=="More")Icon(if(more)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
+        }
+    }
+    ModalBottomSheet(onDismissRequest={open("")},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=colors.background){
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=10.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            if(site)Row(Modifier.fillMaxWidth()){
+                action(Icons.Default.ArrowBack,"Back",tab.back){open("");tab.session.goBack()}
+                action(Icons.Default.ArrowForward,"Forward",tab.forward){open("");tab.session.goForward()}
+                action(Icons.Default.Share,"Share"){open("");context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,tab.url),"Share"))}
+                action(Icons.Default.Refresh,"Refresh"){open("");browser.reload()}
+            }
+            Column(Modifier.clip(RoundedCornerShape(26.dp)),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                if(site){
+                    entry(Icons.Default.Star,"Bookmark page"){settings.save("bookmarks",listOf(tab.url)+settings.values("bookmarks"));open("")}
+                    entry(Icons.Default.Search,"Find in page")
+                    entry(Icons.Default.Settings,"Desktop site"){
+                        tab.desktop=!tab.desktop
+                        tab.session.settings.userAgentMode=if(tab.desktop)GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                        tab.session.settings.viewportMode=if(tab.desktop)GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                        browser.reload();open("")
+                    }
+                }else{
+                    entry(Icons.Default.Add,"New tab"){browser.newTab();open("")}
+                    entry(Icons.Default.Lock,"Private tab"){browser.newTab(privateMode=true);open("")}
+                }
+                entry(Icons.Default.Settings,"Extensions",extensions)
+                entry(Icons.Default.MoreVert,"More"){more=!more}
+                if(more){
+                    entry(Icons.Default.Home,"Home"){browser.home();open("")}
+                    entry(Icons.Default.Lock,"Secure DNS")
+                    if(site)entry(Icons.Default.PlayArrow,"Find media")
+                    entry(Icons.Default.List,"Files")
+                    entry(Icons.Default.Refresh,"Legacy browser")
+                }
+            }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.surfaceVariant)){
+                action(Icons.Default.DateRange,"History"){open("History")}
+                action(Icons.Default.Star,"Bookmarks"){open("Bookmarks")}
+                action(Icons.Default.KeyboardArrowDown,"Downloads"){open("Downloads")}
+                action(Icons.Default.Lock,"Passwords"){
+                    open("")
+                    runCatching{context.startActivity(Intent("android.settings.CREDENTIAL_PROVIDER"))}.onFailure{
+                        context.startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))
+                    }
+                }
+            }
+            Column(Modifier.clip(RoundedCornerShape(26.dp)),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                entry(Icons.Default.Settings,"Settings")
+            }
+        }
+    }
+}

@@ -34,7 +34,9 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
     var back by mutableStateOf(false)
     var forward by mutableStateOf(false)
     val sources=mutableStateMapOf<String,MediaLinkResult>()
-    val cache=mutableMapOf<MediaLinkResult,MediaLinkResult>()
+    internal val cache=PageProbeCache()
+    var desktop by mutableStateOf(false)
+    var previewImage by mutableStateOf<android.graphics.Bitmap?>(null)
     var generation=0
 }
 
@@ -84,11 +86,12 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     val item=array.optJSONObject(i)?:continue
                     val link=validatedUrl(item.optString("url"))?:continue
                     val type=if(item.optString("type")=="HLS"||mediaSuffix(link)=="m3u8")"HLS" else if(mediaSuffix(link)=="mpd")"DASH" else "Video"
-                    val height=item.optInt("height").takeIf{it>0}
+                    val height=normalizedHeight(item.optInt("height").takeIf{it>0})
                     val width=item.optInt("width").takeIf{it>0}
                     val secs=item.optDouble("duration").takeIf{it.isFinite()&&it>0}
+                    val frame=item.optString("frame").takeIf{it.startsWith("data:image/jpeg;base64,")&&it.length<80000}
                     val poster=validatedUrl(item.optString("poster"))
-                    val media=MediaLinkResult(link,type,title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,duration=secs,width=width,height=height,playback=true,request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
+                    val media=MediaLinkResult(link,type,title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=true,request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
                     val key=link+":"+(height?:0)
                     // Replace the early no-metadata observation rather than duplicating it.
                     if(height!=null)tab.sources.remove(link+":0")
@@ -109,7 +112,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 val next=url?.takeUnless{it=="about:blank"}.orEmpty()
                 if(tab.url!=next){tab.sources.clear();tab.cache.clear();tab.generation++}
                 tab.url=next
-                if(!privateMode&&settings.historyEnabled&&validatedUrl(next)!=null&&(settings.searchHistory||!next.contains("google.com/search?")))settings.save("history",listOf(next)+settings.values("history"))
+                if(!privateMode&&settings.historyEnabled&&validatedUrl(next)!=null&&(settings.searchHistory||searchEngines.values.none{next.startsWith(it)}))settings.save("history",listOf(next)+settings.values("history"))
                 persist()
             }
             override fun onCanGoBack(session:GeckoSession,canGoBack:Boolean){tab.back=canGoBack}
@@ -124,19 +127,20 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         if(url.isNotBlank())session.loadUri(url)
         persist()
     }
-    fun navigate(value:String){
+    fun navigate(value:String,engine:String=settings.values("engine").firstOrNull()?:"Google"){
         val input=value.trim();if(input.isEmpty())return
-        val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: "https://www.google.com/search?q="+Uri.encode(input)
-        if(!current.privateMode&&settings.searchHistory&&target.startsWith("https://www.google.com/search?q="))settings.save("searches",listOf(input)+settings.values("searches"))
+        val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: (searchEngines[engine]?:searchEngines.getValue("Google"))+Uri.encode(input)
+        if(!current.privateMode&&settings.searchHistory&&searchEngines.values.any{target.startsWith(it)})settings.save("searches",listOf(input)+settings.values("searches"))
         current.sources.clear();current.cache.clear();current.generation++;current.url=target;current.session.loadUri(target);persist()
     }
     fun home(){current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
     fun reload(){current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
     fun closeTab(index:Int){
-        if(tabs.size==1){home();return}
+        if(tabs.size==1)newTab()
         val old=tabs[index]
         // GeckoView releases its previous session when selection is updated.
-        tabs.removeAt(index);selected=selected.coerceAtMost(tabs.lastIndex)
+        val keep=current
+        tabs.removeAt(index);selected=if(old===keep)index.coerceAtMost(tabs.lastIndex) else tabs.indexOf(keep)
         android.os.Handler(android.os.Looper.getMainLooper()).post{old.session.close()}
         persist()
     }
@@ -145,101 +149,56 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onSettings:()->Unit,onLegacy:()->Unit,onVerifiedDownload:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit){
+fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)->Unit,onSettings:()->Unit,onLegacy:()->Unit,onVerifiedDownload:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit){
     val tab=browser.current
     LaunchedEffect(tab){browser.tabs.forEach{browser.controller.setTabActive(it.session,it==tab)}}
-    val focus=LocalFocusManager.current
-    var address by remember(tab,tab.url){mutableStateOf(tab.url)}
-    var menu by remember{mutableStateOf(false)}
-    var dialog by remember{mutableStateOf("")}
-    var preview by remember{mutableStateOf<MediaLinkResult?>(null)}
-    var results by remember{mutableStateOf<List<MediaLinkResult>>(emptyList())}
-    var busy by remember{mutableStateOf(false)}
+    var dialog by remember(tab){mutableStateOf("")}
+    var preview by remember(tab){mutableStateOf<MediaLinkResult?>(null)}
+    var results by remember(tab,tab.url){mutableStateOf<List<MediaLinkResult>>(emptyList())}
+    var busy by remember(tab){mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     fun find(force:Boolean=false){
         if(busy)return
         if(force)tab.cache.clear()
-        dialog="Media";busy=true;results=emptyList()
+        dialog="Media"
         val generation=tab.generation
-        val observed=tab.sources.values.toList().sortedByDescending{it.duration?:0.0}.take(12)
+        val observed=tab.sources.values.sortedByDescending{it.duration?:0.0}.take(12)
+        val ready=observed.mapNotNull{tab.cache.get(it)}
+        results=ready
+        if(ready.size==observed.size)return
+        busy=true
         scope.launch{
             try{
-                val verified=observed.map{source->
-                    tab.cache[source]?:withContext(Dispatchers.IO){MediaProbe.enrich(source)}.also{if(tab.generation==generation)tab.cache[source]=it}
+                for(source in observed){
+                    if(tab.generation!=generation)break
+                    if(tab.cache.get(source)!=null)continue
+                    val result=withContext(Dispatchers.IO){MediaProbe.enrich(source)}
+                    if(tab.generation!=generation)break
+                    tab.cache.put(source,result)
+                    results=observed.mapNotNull{tab.cache.get(it)}.distinctBy{Triple(it.finalUrl?:it.url,it.width,it.height)}
                 }
-                if(tab.generation==generation)results=verified.distinctBy{Triple(it.finalUrl?:it.url,it.width,it.height)}
             }finally{busy=false}
         }
     }
     BackHandler(tab.url.isNotBlank()){if(tab.back)tab.session.goBack()else browser.home()}
-    Column(Modifier.fillMaxSize()){
-        Box(Modifier.weight(1f).fillMaxWidth()){
-            AndroidView(factory={GeckoView(it)},modifier=Modifier.fillMaxSize(),
-                update={view->if(view.session!=tab.session){view.releaseSession();view.setSession(tab.session)}},
-                onRelease={it.releaseSession()})
-            if(tab.url.isBlank()){
-                Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
-                    Column(Modifier.fillMaxSize().padding(28.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
-                        Text(if(tab.privateMode)"Private browsing" else "Explore",style=MaterialTheme.typography.headlineLarge)
-                        Text("Search or enter a web address")
-                        Spacer(Modifier.height(18.dp))
-                        OutlinedButton(onClick={dialog="Extensions"}){Text("Extensions")}
-                    }
-                }
-            }
-            if(tab.url.isNotBlank()&&tab.sources.isNotEmpty())FloatingActionButton(onClick={find()},modifier=Modifier.align(Alignment.BottomEnd).padding(16.dp).semantics{contentDescription="Find media"}){
-                Text("↓ "+tab.sources.size)
-            }
+    BrowserChrome(browser,settings,dialog,{action->
+        dialog=""
+        when(action){
+            "Settings"->onSettings()
+            "Downloads","Files"->onPage(action)
+            "Legacy browser"->onLegacy()
+            "Find media"->find()
+            else->dialog=action
         }
-        GlassPanel(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp),18){
-            Column(Modifier.padding(horizontal=8.dp,vertical=5.dp)){
-                OutlinedTextField(value=address,onValueChange={address=it},singleLine=true,modifier=Modifier.fillMaxWidth(),
-                    placeholder={Text("Search or enter URL")},keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Go),
-                    keyboardActions=androidx.compose.foundation.text.KeyboardActions(onGo={focus.clearFocus();browser.navigate(address)}),
-                    trailingIcon={TextButton(onClick={focus.clearFocus();browser.navigate(address)}){Text("Go")}})
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                    IconButton(onClick={browser.home()},modifier=Modifier.semantics{contentDescription="Home"}){Text("⌂")}
-                    IconButton(onClick={tab.session.goBack()},enabled=tab.back){Text("‹")}
-                    IconButton(onClick={tab.session.goForward()},enabled=tab.forward){Text("›")}
-                    IconButton(onClick={browser.reload()}){Text("↻")}
-                    TextButton(onClick={dialog="Tabs"}){Text("▣ "+browser.tabs.size)}
-                    Box{
-                        IconButton(onClick={menu=true},modifier=Modifier.semantics{contentDescription="Browser menu"}){Text("⋮")}
-                        DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                            listOf("New tab","Private tab","Extensions","Secure DNS","Find media","Bookmarks","History","Settings","Legacy browser").forEach{label->
-                                DropdownMenuItem(text={Text(label)},onClick={menu=false;when(label){
-                                    "New tab"->browser.newTab()
-                                    "Private tab"->browser.newTab(privateMode=true)
-                                    "Settings"->onSettings()
-                                    "Legacy browser"->onLegacy()
-                                    "Find media"->find()
-                                    else->dialog=label
-                                }})
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    })
     if(dialog=="Extensions")GeckoExtensions(browser,onClose={dialog=""})
     if(dialog=="Secure DNS")GeckoDnsDialog(browser,settings){dialog=""}
-    if(dialog=="Tabs")AlertDialog(onDismissRequest={dialog=""},title={Text("Tabs")},text={
-        LazyColumn(Modifier.heightIn(max=400.dp)){
-            items(browser.tabs.toList()){item->
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    TextButton(onClick={browser.selected=browser.tabs.indexOf(item);dialog=""},modifier=Modifier.weight(1f)){Text(item.title.ifBlank{item.url.ifBlank{"New tab"}})}
-                    TextButton(onClick={browser.closeTab(browser.tabs.indexOf(item))}){Text("×")}
-                }
-            }
-        }
-    },confirmButton={TextButton(onClick={browser.newTab();dialog=""}){Text("New tab")}},dismissButton={TextButton(onClick={dialog=""}){Text("Close")}})
     if(dialog=="Bookmarks"||dialog=="History"){
         val key=if(dialog=="Bookmarks")"bookmarks" else "history"
         AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={LazyColumn(Modifier.heightIn(max=400.dp)){items(settings.values(key)){link->TextButton(onClick={browser.navigate(link);dialog=""}){Text(link)}}}},
             confirmButton={TextButton(onClick={if(key=="bookmarks"&&validatedUrl(tab.url)!=null&&!tab.privateMode)settings.save(key,listOf(tab.url)+settings.values(key));dialog=""}){Text(if(key=="bookmarks")"Bookmark page"else "Close")}})
     }
-    if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""}){
+    if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
         Column(Modifier.fillMaxWidth().padding(16.dp)){
             Text("Media",style=MaterialTheme.typography.headlineSmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){

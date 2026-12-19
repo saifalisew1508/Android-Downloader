@@ -64,11 +64,13 @@ class ScreenshotTest {
         tap("Dark")
         tap("Browser")
         shot("01-gecko-home")
-        compose.onNodeWithText("Extensions").performClick()
+        compose.onNodeWithContentDescription("Browser menu").performClick()
+        tap("Extensions")
         compose.waitUntil(15000){compose.onAllNodesWithText("uBlock Origin").fetchSemanticsNodes().isNotEmpty()}
         shot("02-real-extensions")
         instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         compose.onNodeWithContentDescription("Browser menu").performClick()
+        tap("More")
         tap("Secure DNS")
         shot("03-secure-dns")
         tap("Cancel")
@@ -93,6 +95,7 @@ class ScreenshotTest {
 
     @Test fun retainsBothObservedQualities(){
         compose.onNodeWithContentDescription("Browser menu").performClick()
+        if(compose.onAllNodesWithText("More").fetchSemanticsNodes().isNotEmpty())tap("More")
         if(compose.onAllNodesWithText("Legacy browser").fetchSemanticsNodes().isNotEmpty())tap("Legacy browser")
         else instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         openFixture()

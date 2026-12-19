@@ -1,10 +1,9 @@
 """Never publish a standalone APK for the wrong CPU."""
-import os
 import shutil
 import zipfile
 from pathlib import Path
 
-expected = {"arm64-v8a", "armeabi-v7a", "x86", "x86_64"}
+expected = {"arm64-v8a", "armeabi-v7a", "x86_64"}
 for apk in Path("app/build/outputs/apk/debug").glob("*.apk"):
     with zipfile.ZipFile(apk) as package:
         engines = [n for n in package.namelist() if n.endswith("/libxul.so")]
