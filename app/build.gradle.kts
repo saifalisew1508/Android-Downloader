@@ -8,10 +8,31 @@ android {
     defaultConfig {
         applicationId = "com.saif.downloader"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 12
-        versionName = "0.11.1"
+        versionCode = 13
+        versionName = "0.12.0"
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+    bundle {
+        abi { enableSplit = true }
+        density { enableSplit = true }
+        language { enableSplit = true }
+    }
+    // Standalone test APKs only. Play selects native code from the full bundle.
+    if (providers.gradleProperty("deviceApks").isPresent) {
+        splits.abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = false
+        }
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -40,4 +61,3 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     testImplementation("junit:junit:4.13.2")
 }
-
