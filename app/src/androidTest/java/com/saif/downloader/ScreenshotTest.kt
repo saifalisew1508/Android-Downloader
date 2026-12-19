@@ -108,6 +108,30 @@ class ScreenshotTest {
         error("File transfer timed out")
     }
 
+    @Test fun resumeHls(){
+        val context=instrumentation.targetContext
+        val engine=DownloadEngine(context)
+        val id=engine.enqueueStream("http://127.0.0.1:8765/movie.m3u8","HLS fixture")
+        fun waitFor(predicate:(Transfer)->Boolean):Transfer {
+            val deadline=SystemClock.elapsedRealtime()+35000
+            while(SystemClock.elapsedRealtime()<deadline){
+                val entry=engine.list().first{it.id==id}
+                check(!entry.failed){entry.label}
+                if(predicate(entry))return entry
+                SystemClock.sleep(80)
+            }
+            error("HLS timed out: "+engine.list().first{it.id==id}.label)
+        }
+        waitFor{it.status==android.app.DownloadManager.STATUS_RUNNING}
+        engine.pauseStream(id)
+        check(waitFor{it.pausedStream}.bytes>0)
+        engine.resumeStream(id)
+        waitFor{it.complete}
+        checkNotNull(context.contentResolver.openInputStream(checkNotNull(engine.localUri(id)))).use{source->
+            File(context.filesDir,"verified-stream.ts").outputStream().use{out->source.copyTo(out)}
+        }
+    }
+
     private fun openFixture(page:String="index.html"){
         compose.onNode(hasSetTextAction()).performTextReplacement("http://127.0.0.1:8765/$page")
         tap("Go")

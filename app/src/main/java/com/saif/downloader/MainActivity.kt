@@ -248,7 +248,7 @@ class MainActivity : ComponentActivity() {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(if(settings.downloadDetails)"${entry.kind.label} · ${entry.label}" else entry.label, style = MaterialTheme.typography.labelMedium)
-                                    if (entry.active) {
+                                    if (entry.active && !entry.pausedStream) {
                                         val progress = entry.progress
                                         if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                                         else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
@@ -263,6 +263,21 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }) { Text("Open") }
                                         if(entry.complete&&entry.kind.label=="Video")TextButton(onClick={convertUri=engine.localUri(entry.id);converter=true}){Text("Convert")}
+                                        if(entry.stream && (entry.pausedStream || entry.status==android.app.DownloadManager.STATUS_RUNNING)){
+                                            TextButton(onClick={
+                                                scope.launch{
+                                                    try{
+                                                        withContext(Dispatchers.IO){
+                                                            if(entry.pausedStream)engine.resumeStream(entry.id)else engine.pauseStream(entry.id)
+                                                        }
+                                                        refresh()
+                                                    }catch(e:Exception){
+                                                        if(e is kotlinx.coroutines.CancellationException)throw e
+                                                        snack.showSnackbar(e.message?:"Transfer could not be changed")
+                                                    }
+                                                }
+                                            }){Text(if(entry.pausedStream)"Resume" else "Pause")}
+                                        }
                                         if (entry.failed) TextButton(enabled = !submitting, onClick = { download(entry.url,streamTitle=if(entry.stream)entry.name else null) }) { Text("Retry") }
                                         TextButton(onClick = { deleting = entry }) { Text(if (entry.active) "Cancel" else "Delete") }
                                     }

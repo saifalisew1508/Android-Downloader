@@ -17,6 +17,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import java.io.File
+import java.security.MessageDigest
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -45,15 +50,29 @@ class StreamStore(private val context: Context) {
     fun enqueue(url:String,title:String,headers:MediaRequestContext=MediaRequestContext()):Long {
         require(validatedUrl(url)!=null){"Invalid stream URL"}
         val id=synchronized(lock){var id=-System.currentTimeMillis();while(get(id)!=null)id--;id}
-        val request=OneTimeWorkRequestBuilder<StreamWorker>()
-            .setInputData(workDataOf("id" to id))
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(
-                if(AppSettings(context).wifiOnly)NetworkType.UNMETERED else NetworkType.CONNECTED).build())
-            .build()
+        val request=work(id)
         put(id,JSONObject().put("url",url).put("title",safeFileName(title.ifBlank{"Video"}))
             .put("location",AppSettings(context).location("Video")).put("referer",headers.referer).put("userAgent",headers.userAgent).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
         WorkManager.getInstance(context).enqueue(request)
         return id
+    }
+    private fun work(id:Long)=OneTimeWorkRequestBuilder<StreamWorker>()
+            .setInputData(workDataOf("id" to id))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(
+                if(AppSettings(context).wifiOnly)NetworkType.UNMETERED else NetworkType.CONNECTED).build())
+            .build()
+
+    fun pause(id:Long)=update(id){j->
+        if(j.optInt("status")==DownloadManager.STATUS_RUNNING)
+            j.put("pause",true).put("detail","Pausing after current segments")
+    }
+    fun resume(id:Long)=synchronized(lock){
+        val j=get(id)?:error("Transfer no longer exists")
+        check(j.optInt("status")==DownloadManager.STATUS_PAUSED){"Transfer is not paused"}
+        val request=work(id)
+        put(id,j.put("pause",false).put("detail","Queued").put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
+        WorkManager.getInstance(context).enqueue(request)
+        Unit
     }
     fun remove(id:Long) {
         val record=get(id)?:return
@@ -86,7 +105,22 @@ internal fun parseClearVodHls(text:String,base:String):ClearPlaylist {
     return ClearPlaylist(segments,init)
 }
 
+// Fetch a bounded batch in parallel. awaitAll preserves the playlist order.
+internal suspend fun <T> orderedBatch(items:List<String>,fetch:suspend (String)->T):List<T> = coroutineScope {
+    require(items.size<=3)
+    items.map{link->async(Dispatchers.IO){fetch(link)}}.awaitAll()
+}
+
+internal fun playlistIdentity(links:List<String>):String =
+    MessageDigest.getInstance("SHA-256").digest(links.joinToString("
+").toByteArray())
+        .joinToString(""){"%02x".format(it)}
+
+internal fun resumeIndex(samePlaylist:Boolean,index:Int,count:Int,recorded:Long,actual:Long):Int =
+    if(samePlaylist && index in 1 until count && actual>0 && recorded==actual)index else 0
+
 class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(context,params) {
+    private val workerParamsId=params.id
     private val store=StreamStore(context)
     private val id=inputData.getLong("id",0)
     private val requestContext by lazy { val j=store.get(id);MediaRequestContext(j?.optString("referer")?.takeIf{it.isNotBlank()},j?.optString("userAgent")?.takeIf{it.isNotBlank()}) }
@@ -115,6 +149,27 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             out.toString("UTF-8")
         };return data to c.url.toString()}finally{c.disconnect()}
     }
+    private suspend fun fetchSegment(link:String,folder:File,ts:Boolean):File {
+        val file=File.createTempFile("chunk-", ".part",folder)
+        val c=connection(link)
+        try{
+            val type=c.contentType.orEmpty().lowercase()
+            require(!type.startsWith("text/") && !type.contains("json")){"Invalid segment response"}
+            c.inputStream.use{input->file.outputStream().use{out->
+                val buf=ByteArray(64*1024)
+                while(true){
+                    coroutineContext.ensureActive()
+                    val n=input.read(buf)
+                    if(n<0)break
+                    if(n==0)continue
+                    if(ts && out.channel.position()==0L)require((buf[0].toInt() and 255)==0x47){"Invalid MPEG-TS segment"}
+                    out.write(buf,0,n)
+                }
+            }}
+            require(file.length()>0 && (c.contentLengthLong<0 || file.length()==c.contentLengthLong)){"Incomplete video segment"}
+            return file
+        }finally{c.disconnect()}
+    }
     private fun foreground(title:String):ForegroundInfo {
         val manager=applicationContext.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("stream_downloads","Video downloads",NotificationManager.IMPORTANCE_LOW))
@@ -125,8 +180,10 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
     override suspend fun doWork():Result=withContext(Dispatchers.IO) {
         val record=store.get(id)?:return@withContext Result.failure()
         if(record.optInt("status")==DownloadManager.STATUS_SUCCESSFUL)return@withContext Result.success()
-        record.optString("output").takeIf{it.isNotBlank()}?.let{runCatching{applicationContext.contentResolver.delete(Uri.parse(it),null,null)}}
-        var output:Uri?=null
+        if(record.optString("work")!=workerParamsId.toString() || record.optInt("status")==DownloadManager.STATUS_PAUSED)return@withContext Result.success()
+        val resolver=applicationContext.contentResolver
+        var output:Uri?=record.optString("output").takeIf{it.isNotBlank()}?.let(Uri::parse)
+        val folder=File(applicationContext.cacheDir,"stream-"+workerParamsId)
         try {
             setForeground(foreground(record.optString("title")))
             store.update(id){it.put("status",DownloadManager.STATUS_RUNNING).put("detail","Reading playlist")}
@@ -141,10 +198,19 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             val playlist=parseClearVodHls(raw.first,raw.second)
             val mime=if(playlist.init!=null)"video/mp4"else "video/mp2t"
             val extension=if(playlist.init!=null)".mp4"else ".ts"
-            val resolver=applicationContext.contentResolver
+            val links=listOfNotNull(playlist.init)+playlist.segments
+            val identity=playlistIdentity(links)
+            val size=output?.let{uri->runCatching{resolver.openFileDescriptor(uri,"r")?.use{it.statSize}}.getOrNull()}?:-1L
+            var index=resumeIndex(identity==record.optString("identity"),record.optInt("next"),links.size,record.optLong("bytes"),size)
+            if(index==0){
+                output?.let{runCatching{resolver.delete(it,null,null)}}
+                output=null
+            }
+            folder.deleteRecursively()
+            check(folder.mkdirs()){"Cannot create segment cache"}
             val filename=record.optString("title")+"-"+(-id).toString().takeLast(6)+extension
             val location=record.optString("location","External storage")
-            val dest=if(location=="In-app"){
+            val dest=output ?: if(location=="In-app"){
                 val folder=applicationContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES)?:error("App storage unavailable")
                 androidx.core.content.FileProvider.getUriForFile(applicationContext,applicationContext.packageName+".files",java.io.File(folder,filename))
             }else{
@@ -157,25 +223,30 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                 })?:error("Cannot create download file")
             }
             output=dest
-            store.update(id){it.put("output",dest.toString()).put("mime",mime)}
-            var bytes=0L
-            val links=listOfNotNull(playlist.init)+playlist.segments
-            resolver.openOutputStream(dest,"w")!!.use { out->
-                links.forEachIndexed{index,link->
-                    coroutineContext.ensureActive()
-                    val c=connection(link)
-                    try{
-                        require(!c.contentType.orEmpty().startsWith("text/html")){"Server returned a webpage instead of video"}
-                        c.inputStream.use{input->
-                            val buf=ByteArray(64*1024)
-                            var first=true
-                            while(true){coroutineContext.ensureActive();val n=input.read(buf);if(n<0)break
-                                if(first&&playlist.init==null){require((buf[0].toInt() and 255)==0x47){"Only MPEG-TS segments are supported without an initialization map"};first=false}
-                                out.write(buf,0,n);bytes+=n}
-                        }
-                    }finally{c.disconnect()}
-                    store.update(id){it.put("bytes",bytes).put("detail","Segment ${index+1} / ${links.size}")}
+            var bytes=if(index==0)0L else size
+            store.update(id){it.put("output",dest.toString()).put("mime",mime).put("identity",identity).put("bytes",bytes).put("next",index)}
+            while(index<links.size){
+                coroutineContext.ensureActive()
+                val batch=orderedBatch(links.subList(index,minOf(index+3,links.size))){link->
+                    fetchSegment(link,folder,playlist.init==null)
                 }
+                checkNotNull(resolver.openOutputStream(dest,if(index==0)"wt" else "wa")).use{out->
+                    for(chunk in batch){
+                        coroutineContext.ensureActive()
+                        chunk.inputStream().use{bytes+=it.copyTo(out,64*1024)}
+                        chunk.delete()
+                    }
+                }
+                index+=batch.size
+                var paused=false
+                store.update(id){j->
+                    j.put("next",index).put("bytes",bytes).put("detail","Segment $index / ${links.size}")
+                    if(index<links.size && j.optBoolean("pause")){
+                        j.put("status",DownloadManager.STATUS_PAUSED).put("detail","Paused").put("pause",false)
+                        paused=true
+                    }
+                }
+                if(paused)return@withContext Result.success()
             }
             coroutineContext.ensureActive()
             require(bytes>0){"Empty stream"}
@@ -183,10 +254,12 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",bytes).put("total",bytes).put("detail","")}
             Result.success()
         }catch(e:Exception){
+            if(e is CancellationException && store.get(id)!=null)throw e
             output?.let{runCatching{applicationContext.contentResolver.delete(it,null,null)}}
             if(e is CancellationException)throw e
             store.update(id){it.put("status",DownloadManager.STATUS_FAILED).put("detail",if(e is MediaHttpException)mediaHttpFailure(e.code) else e.message?.take(180)?:"Stream download failed").remove("output")}
             Result.failure()
-        }
+        }finally{folder.deleteRecursively()}
     }
 }
+

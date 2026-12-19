@@ -13,6 +13,7 @@ data class Transfer(
 ) {
     val complete get() = status == DownloadManager.STATUS_SUCCESSFUL
     val failed get() = status == DownloadManager.STATUS_FAILED
+    val pausedStream get() = stream && status==DownloadManager.STATUS_PAUSED
     val active get() = !complete && !failed
     val kind get() = kindOf(name, mime)
     val progress get() = if (total > 0) (bytes.toDouble() / total).toFloat().coerceIn(0f, 1f) else null
@@ -35,7 +36,9 @@ class DownloadEngine(private val context: Context) {
     private val manager = context.getSystemService(DownloadManager::class.java)
     private val streams=StreamStore(context)
     companion object { private val admission=Any() }
-    private fun checkCapacity(){check(list().count{it.active}<AppSettings(context).maxDownloads){"Download limit reached. Wait for a transfer to finish."}}
+    private fun checkCapacity(){check(list().count{it.active&&!it.pausedStream}<AppSettings(context).maxDownloads){"Download limit reached. Wait for a transfer to finish."}}
+    fun pauseStream(id:Long)=streams.pause(id)
+    fun resumeStream(id:Long)=synchronized(admission){checkCapacity();streams.resume(id)}
     fun enqueueStream(url:String,title:String,request:MediaRequestContext=MediaRequestContext()):Long=synchronized(admission){checkCapacity();streams.enqueue(url,title,request).also{AppSettings(context).markQueued(it)}}
 
     fun enqueue(input: String,contextHeaders:MediaRequestContext=MediaRequestContext(),title:String?=null,mime:String?=null): Long = synchronized(admission) {
