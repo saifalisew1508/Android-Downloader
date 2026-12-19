@@ -32,11 +32,15 @@ data class Transfer(
 class DownloadEngine(private val context: Context) {
     private val manager = context.getSystemService(DownloadManager::class.java)
     private val streams=StreamStore(context)
-    fun enqueueStream(url:String,title:String,request:MediaRequestContext=MediaRequestContext())=streams.enqueue(url,title,request)
+    companion object { private val admission=Any() }
+    private fun checkCapacity(){check(list().count{it.active}<AppSettings(context).maxDownloads){"Download limit reached. Wait for a transfer to finish."}}
+    fun enqueueStream(url:String,title:String,request:MediaRequestContext=MediaRequestContext()):Long=synchronized(admission){checkCapacity();streams.enqueue(url,title,request).also{AppSettings(context).markQueued(it)}}
 
-    fun enqueue(input: String,contextHeaders:MediaRequestContext=MediaRequestContext(),title:String?=null,mime:String?=null): Long {
+    fun enqueue(input: String,contextHeaders:MediaRequestContext=MediaRequestContext(),title:String?=null,mime:String?=null): Long = synchronized(admission) {
         val url = validatedUrl(input) ?: throw IllegalArgumentException("Enter a valid HTTP or HTTPS link")
-        if(mediaSuffix(url)=="m3u8")return enqueueStream(url,title?:"Video",contextHeaders)
+        if(mediaSuffix(url)=="m3u8")return@synchronized enqueueStream(url,title?:"Video",contextHeaders)
+        require(mediaSuffix(url)!="mpd"){"DASH stream download is not supported yet"}
+        checkCapacity()
         val originalName = safeFileName(URLUtil.guessFileName(url, null, mime))
         val suffix = java.util.UUID.randomUUID().toString().take(8)
         val dot = originalName.lastIndexOf('.')
@@ -45,13 +49,20 @@ class DownloadEngine(private val context: Context) {
         val request = DownloadManager.Request(Uri.parse(url))
             .setTitle(title?.takeIf{it.isNotBlank()}?.take(160)?:originalName)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
             .setAllowedOverMetered(!AppSettings(context).wifiOnly)
             .setAllowedOverRoaming(false)
+        val kind=kindOf(originalName,mime).label
+        val location=AppSettings(context).location(kind)
+        val directory=when(kind){"Video"->Environment.DIRECTORY_MOVIES;"Image"->Environment.DIRECTORY_PICTURES;"Audio"->Environment.DIRECTORY_MUSIC;else->Environment.DIRECTORY_DOWNLOADS}
+        when(location){
+            "In-app"->request.setDestinationInExternalFilesDir(context,directory,filename)
+            "Media library"->request.setDestinationInExternalPublicDir(directory,filename)
+            else->request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,"Android Downloader/"+filename)
+        }
         contextHeaders.headers().forEach{(name,value)->request.addRequestHeader(name,value)}
-        if(mime?.startsWith("video/")==true||mime?.startsWith("audio/")==true)request.setMimeType(mime)
+        if(mime?.startsWith("video/")==true||mime?.startsWith("audio/")==true||mime?.startsWith("image/")==true)request.setMimeType(mime)
         if (AppSettings(context).wifiOnly) request.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
-        return manager.enqueue(request)
+        manager.enqueue(request).also{AppSettings(context).markQueued(it)}
     }
 
     fun list(): List<Transfer> {

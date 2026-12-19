@@ -65,3 +65,10 @@ Private DNS setup shows current network status, offers an editable provider host
 ## 0.9.0
 
 Per-tab, per-page probe cache retains success and failure until navigation or manual Rescan; newly observed quality URLs are independently verified. Actual player sources are preferred over unrelated background requests; long-duration player sources are prioritized over short secondary clips. Poster and origin-clean browser frame thumbnails are supported, with no cross-origin bypass. Cosmetic hiding uses a limited subset of EasyList CSS rules and a separate switch; it is not the uBlock extension. Files includes a local MP4 converter using AndroidX Media3 Transformer (H.264/AAC, supported device codecs only); conversion produces a new file in Downloads/Android Downloader and preserves the original. Keep the converter open during export. Protected sources and server-denied responses are not bypassed.
+
+### v0.10 settings
+- Per-media download destinations (app-specific, public Downloads, media library) for direct files and clear HLS.
+- Download admission cap, detail/history display, foreground completion alerts and per-format local MP4 export (device codec dependent; original retained; DASH export unavailable).
+- Restored tab URLs, user-gesture external app links, independent search/browsing history, clear site data.
+- Selectable EasyList, public uBlock filters, AdGuard DNS filters and Ghostery-style EasyPrivacy tracking filter. These are native rule subsets, not installed extensions. No universal ad-block guarantee.
+- Private DNS provider selection uses Android system settings; copy hostname and apply it there.

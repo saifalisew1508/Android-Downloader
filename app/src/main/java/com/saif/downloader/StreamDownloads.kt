@@ -38,7 +38,7 @@ class StreamStore(private val context: Context) {
         prefs.all.keys.mapNotNull{key->
             val id=key.toLongOrNull()?:return@mapNotNull null
             val j=get(id)?:return@mapNotNull null
-            Transfer(id,j.optString("title"),j.optString("url"),"video/mp2t",j.optInt("status",DownloadManager.STATUS_PENDING),
+            Transfer(id,j.optString("title"),j.optString("url"),j.optString("mime","video/mp2t"),j.optInt("status",DownloadManager.STATUS_PENDING),
                 0,j.optLong("bytes"),j.optLong("total",-1),true,j.optString("detail").takeIf{it.isNotBlank()})
         }
     }
@@ -51,7 +51,7 @@ class StreamStore(private val context: Context) {
                 if(AppSettings(context).wifiOnly)NetworkType.UNMETERED else NetworkType.CONNECTED).build())
             .build()
         put(id,JSONObject().put("url",url).put("title",safeFileName(title.ifBlank{"Video"}))
-            .put("referer",headers.referer).put("userAgent",headers.userAgent).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
+            .put("location",AppSettings(context).location("Video")).put("referer",headers.referer).put("userAgent",headers.userAgent).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
         WorkManager.getInstance(context).enqueue(request)
         return id
     }
@@ -142,12 +142,20 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             val mime=if(playlist.init!=null)"video/mp4"else "video/mp2t"
             val extension=if(playlist.init!=null)".mp4"else ".ts"
             val resolver=applicationContext.contentResolver
-            val dest=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
-                put(MediaStore.MediaColumns.DISPLAY_NAME,record.optString("title")+"-"+(-id).toString().takeLast(6)+extension)
-                put(MediaStore.MediaColumns.MIME_TYPE,mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Android Downloader")
-                put(MediaStore.MediaColumns.IS_PENDING,1)
-            })?:error("Cannot create download file")
+            val filename=record.optString("title")+"-"+(-id).toString().takeLast(6)+extension
+            val location=record.optString("location","External storage")
+            val dest=if(location=="In-app"){
+                val folder=applicationContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES)?:error("App storage unavailable")
+                androidx.core.content.FileProvider.getUriForFile(applicationContext,applicationContext.packageName+".files",java.io.File(folder,filename))
+            }else{
+                val media=location=="Media library"
+                resolver.insert(if(media)MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
+                    put(MediaStore.MediaColumns.DISPLAY_NAME,filename)
+                    put(MediaStore.MediaColumns.MIME_TYPE,mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH,if(media)Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS+"/Android Downloader")
+                    put(MediaStore.MediaColumns.IS_PENDING,1)
+                })?:error("Cannot create download file")
+            }
             output=dest
             store.update(id){it.put("output",dest.toString()).put("mime",mime)}
             var bytes=0L
@@ -171,7 +179,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             }
             coroutineContext.ensureActive()
             require(bytes>0){"Empty stream"}
-            resolver.update(dest,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)
+            if(location!="In-app")resolver.update(dest,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)
             store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",bytes).put("total",bytes).put("detail","")}
             Result.success()
         }catch(e:Exception){

@@ -58,9 +58,19 @@ import org.json.JSONTokener
 private data class Tab(val id:Int,val url:String)
 
 class BrowserSession(private val context:Context,private val settings:AppSettings) {
-    private var nextId=1
+    private val restored=if(settings.restoreTabs)settings.values("tabs").filter{validatedUrl(it)!=null}.take(20)else emptyList()
+    private var nextId=maxOf(1,restored.size)
     private val views=mutableMapOf<Int,WebView>()
-    private var tabs by mutableStateOf(listOf(Tab(0,"")))
+    private var tabs by mutableStateOf(if(restored.isEmpty())listOf(Tab(0,""))else restored.mapIndexed{index,url->Tab(index,url)})
+    fun persistTabs(){if(settings.restoreTabs)settings.save("tabs",listOf(url)+tabs.filter{it.id!=current}.map{it.url})}
+    fun clearSites(){
+        android.webkit.WebStorage.getInstance().deleteAllData()
+        views.values.forEach{(it.parent as? ViewGroup)?.removeView(it);it.clearCache(true);it.clearHistory();it.destroy()}
+        views.clear();observed.clear();playback.clear();probes.clear();generations.clear();cosmeticApplied.clear()
+        tabs=listOf(Tab(nextId++,""));current=tabs.first().id
+        settings.save("history",emptyList());settings.save("searches",emptyList());persistTabs()
+        CookieManager.getInstance().removeAllCookies(null);CookieManager.getInstance().flush()
+    }
     private var current by mutableIntStateOf(0)
     val count get()=tabs.size
     val url get()=tabs.first { it.id==current }.url
@@ -115,7 +125,10 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
             this.settings.userAgentString=if(desktop) desktopAgent else WebSettings.getDefaultUserAgent(context)
             webViewClient=object:WebViewClient(){
                 override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
-                    return request.url.scheme !in listOf("https","http")
+                    if(request.url.scheme in listOf("https","http"))return false
+                    if(this@BrowserSession.settings.externalApps&&request.isForMainFrame&&request.hasGesture()&&request.url.scheme in listOf("mailto","tel","sms","geo","market"))
+                        runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,request.url))}
+                    return true
                 }
                 override fun onPageStarted(view:WebView,url:String,favicon:Bitmap?){
                     requests.clear()
@@ -141,9 +154,11 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                     tabs=tabs.map {if(it.id==id) it.copy(url=if(url=="about:blank") "" else url) else it}
                     if(this@BrowserSession.settings.historyEnabled && validatedUrl(url)!=null)
                         this@BrowserSession.settings.save("history",listOf(url)+this@BrowserSession.settings.values("history"))
+                    persistTabs()
                 }
             }
             setDownloadListener { url,_,_,_,_ -> if(validatedUrl(url)!=null) detectedDownload=url }
+            this@BrowserSession.url.takeIf{it.isNotBlank()}?.let{loadUrl(it)}
         }
     }
 
@@ -153,18 +168,21 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
         if(s.isEmpty()) return
         val target=validatedUrl(s) ?: (if(!s.contains(' ') && s.contains('.')) validatedUrl("https://"+s) else null)
             ?: "https://www.google.com/search?q="+Uri.encode(s)
+        val view=getView()
+        if(target.startsWith("https://www.google.com/search?q=")&&settings.searchHistory)settings.save("searches",listOf(s)+settings.values("searches"))
         tabs=tabs.map {if(it.id==current) it.copy(url=target) else it}
-        getView().loadUrl(target)
+        persistTabs()
+        view.loadUrl(target)
     }
     fun home() {
         tabs=tabs.map {if(it.id==current) it.copy(url="") else it}
-        views[current]?.loadUrl("about:blank")
+        views[current]?.loadUrl("about:blank");persistTabs()
     }
     fun back():Boolean = views[current]?.let { if(it.canGoBack()){it.goBack();true}else false } ?: false
     fun forward(){views[current]?.let {if(it.canGoForward())it.goForward()}}
     fun reload(){views[current]?.reload()}
-    fun newTab(){val id=nextId++;tabs=tabs+Tab(id,"");current=id}
-    fun select(id:Int){if(tabs.any {it.id==id})current=id}
+    fun newTab(){val id=nextId++;tabs=tabs+Tab(id,"");current=id;persistTabs()}
+    fun select(id:Int){if(tabs.any {it.id==id}){current=id;persistTabs()}}
     fun entries():List<Pair<Int,String>> = tabs.map {it.id to it.url}
     fun remove(id:Int){
         if(tabs.size==1){home();return}
@@ -172,6 +190,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
         views.remove(id)?.let { (it.parent as? ViewGroup)?.removeView(it);it.destroy() }
         tabs=tabs.filter {it.id!=id}
         if(current==id)current=tabs.last().id
+        persistTabs()
     }
     fun toggleDesktop(){
         desktop=!desktop

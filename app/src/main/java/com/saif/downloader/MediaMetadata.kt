@@ -14,7 +14,7 @@ data class MediaLinkResult(
     val thumbnailFrame:String?=null,val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null
 )
 
-private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv",
+private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv","flv","asf","wmv",
     "mp3","m4a","aac","wav","flac","ogg","opus","m3u8","mpd","jpg","jpeg","png","webp","gif","pdf","zip")
 fun mediaSuffix(url:String):String=runCatching {
     URI(url).path.orEmpty().trimEnd('/').substringAfterLast('/').substringAfterLast('.',"").lowercase(Locale.ROOT)

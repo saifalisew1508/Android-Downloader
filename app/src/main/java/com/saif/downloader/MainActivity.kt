@@ -58,6 +58,30 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            LaunchedEffect(engine){
+                while(true){
+                    val completed=withContext(Dispatchers.IO){runCatching{engine.list().filter{it.complete}}.getOrDefault(emptyList())}
+                    for(entry in completed){
+                        if(!settings.markHandled(entry.id))continue
+                        if(settings.completionSound)runCatching{
+                            android.media.RingtoneManager.getRingtone(this@MainActivity,android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION))?.play()
+                        }
+                        if(settings.completionVibration)runCatching{
+                            @Suppress("DEPRECATION")
+                            val vibrator=getSystemService(android.os.Vibrator::class.java)
+                            vibrator?.vibrate(android.os.VibrationEffect.createOneShot(180,android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                        }
+                        val format=if(entry.stream)"m3u8"else mediaSuffix(entry.url).ifBlank{mediaSuffix(entry.name)}
+                        if(settings.autoConvert(format)&&entry.mime!="video/mp4"){
+                            val uri=engine.localUri(entry.id)?:continue
+                            Toast.makeText(this@MainActivity,"Converting to MP4…",Toast.LENGTH_SHORT).show()
+                            try{autoExportMp4(this@MainActivity,uri);Toast.makeText(this@MainActivity,"Converted MP4 saved in Downloads",Toast.LENGTH_LONG).show()}
+                            catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,"MP4 conversion failed; original kept",Toast.LENGTH_LONG).show()}
+                        }
+                    }
+                    delay(1500)
+                }
+            }
             val dark = when(theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
             LaunchedEffect(incoming) {
                 if (incoming.isNotBlank()) { pendingDownload = incoming; incoming = ""; page = "Downloads" }
@@ -98,7 +122,7 @@ class MainActivity : ComponentActivity() {
                                 "Browser" -> BrowserPanel(browser,onDownload={queue(it)},onStream={link,title,request->queue(link,title,request)},onSettings={page="Settings"},onVerifiedDownload={media->queue(media.url,direct=media)})
                                 "Downloads" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,pendingDownload,{pendingDownload=""},false)}
                                 "Files" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,"",{},true)}
-                                else -> Box(Modifier.padding(horizontal=12.dp)){SettingsPanel(settings,theme,onTheme={theme=it;settings.theme=it})}
+                                else -> Box(Modifier.padding(horizontal=12.dp)){SettingsPanel(settings,theme,onTheme={theme=it;settings.theme=it},onClearSites={browser.clearSites()},onRestoreTabs={browser.persistTabs()})}
                             }
                         }
                         Spacer(Modifier.height(4.dp))
@@ -138,6 +162,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun Downloads(engine: DownloadEngine, shared: String, consumed: () -> Unit, filesOnly: Boolean) {
+        val settings=remember{AppSettings(this@MainActivity)}
         var url by rememberSaveable { mutableStateOf("") }
         var statusFilter by rememberSaveable { mutableStateOf(if(filesOnly) "Completed" else "All") }
         var kindFilter by rememberSaveable { mutableStateOf("All types") }
@@ -178,7 +203,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val filtered = transfers.filter { entry ->
-            (!filesOnly || entry.complete) && (when (statusFilter) {
+            (!filesOnly || entry.complete) && (filesOnly||settings.downloadHistory||entry.active||entry.failed) && (when (statusFilter) {
                 "Active" -> entry.active
                 "Completed" -> entry.complete
                 "Failed" -> entry.failed
@@ -235,14 +260,14 @@ class MainActivity : ComponentActivity() {
                             GlassPanel(Modifier.fillMaxWidth(),22) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text("${entry.kind.label} · ${entry.label}", style = MaterialTheme.typography.labelMedium)
+                                    Text(if(settings.downloadDetails)"${entry.kind.label} · ${entry.label}" else entry.label, style = MaterialTheme.typography.labelMedium)
                                     if (entry.active) {
                                         val progress = entry.progress
                                         if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                                         else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                                     }
                                     val size = Formatter.formatShortFileSize(this@MainActivity, entry.bytes.coerceAtLeast(0))
-                                    Text(if (entry.total > 0) "$size / ${Formatter.formatShortFileSize(this@MainActivity, entry.total)}" else size,
+                                    if(settings.downloadDetails)Text(if (entry.total > 0) "$size / ${Formatter.formatShortFileSize(this@MainActivity, entry.total)}" else size,
                                         style = MaterialTheme.typography.bodySmall)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (entry.complete) TextButton(onClick = {

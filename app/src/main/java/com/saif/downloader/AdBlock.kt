@@ -11,8 +11,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class FilterProfile(val title:String,val description:String,val source:String) {
     EASY_LIST("EasyList","Advertising filters also used by uBlock Origin","https://easylist.to/easylist/easylist.txt"),
-    EASY_PRIVACY("EasyPrivacy","Tracker protection, similar in purpose to Ghostery","https://easylist.to/easylist/easyprivacy.txt"),
-    ADGUARD("AdGuard DNS filter","Additional advertising and tracking domains","https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt")
+    EASY_PRIVACY("Ghostery-style tracker protection","EasyPrivacy rules; not the Ghostery extension","https://easylist.to/easylist/easyprivacy.txt"),
+    UBLOCK("uBlock Origin filters","Public uBlock filters; supported rule subset, not the extension","https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt"),
+    ADGUARD("AdGuard filter","Additional advertising and tracking domains","https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt")
 }
 
 // A purposely limited native ABP-compatible network-rule subset. Unsupported

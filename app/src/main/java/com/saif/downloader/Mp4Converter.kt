@@ -119,3 +119,28 @@ fun Mp4Converter(initial:Uri?,onDismiss:()->Unit){
     },confirmButton={Button(onClick={start()},enabled=input!=null&&!busy){Text("Convert")}},
     dismissButton={TextButton(enabled=!publishing,onClick={if(busy){transformer?.cancel();clean();status="Conversion cancelled"}else onDismiss()}){Text(if(busy)"Cancel" else "Close")}})
 }
+
+@androidx.annotation.OptIn(UnstableApi::class)
+suspend fun autoExportMp4(context:Context,uri:Uri):Uri {
+    val file=File(context.cacheDir,"auto-"+java.util.UUID.randomUUID()+".mp4")
+    try {
+        withContext(Dispatchers.Main){
+            kotlinx.coroutines.suspendCancellableCoroutine<Unit>{ continuation->
+                val listener=object:Transformer.Listener{
+                    override fun onCompleted(composition:Composition,exportResult:ExportResult){
+                        if(continuation.isActive)continuation.resumeWith(Result.success(Unit))
+                    }
+                    override fun onError(composition:Composition,exportResult:ExportResult,exportException:ExportException){
+                        if(continuation.isActive)continuation.resumeWith(Result.failure(exportException))
+                    }
+                }
+                val transformer=Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(listener).build()
+                continuation.invokeOnCancellation{android.os.Handler(android.os.Looper.getMainLooper()).post{transformer.cancel()}}
+                try{transformer.start(EditedMediaItem.Builder(MediaItem.fromUri(uri)).build(),file.absolutePath)}
+                catch(e:Exception){if(continuation.isActive)continuation.resumeWith(Result.failure(e))}
+            }
+        }
+        return publishMp4(context,file)
+    }finally{file.delete()}
+}
