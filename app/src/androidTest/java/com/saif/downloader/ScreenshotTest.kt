@@ -63,14 +63,16 @@ class ScreenshotTest {
         tap("Settings")
         shot("01-settings")
         tap("Customize")
+        compose.onNodeWithText("Liquid Glass").assertExists()
         tap("Dark")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         shot("02-gecko-home")
         compose.onNodeWithContentDescription("Browser menu").performClick()
+        shot("03-browser-menu")
         tap("Extensions")
         compose.waitUntil(15000){compose.onAllNodesWithText("uBlock Origin").fetchSemanticsNodes().isNotEmpty()}
-        shot("03-real-extensions")
+        // The menu screenshot covers the glass groups. Extension installation UI is still asserted.
         instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         compose.onNodeWithContentDescription("Browser menu").performClick()
         tap("More")

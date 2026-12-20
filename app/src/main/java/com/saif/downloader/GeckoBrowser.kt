@@ -231,7 +231,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={LazyColumn(Modifier.heightIn(max=400.dp)){items(settings.values(key)){link->TextButton(onClick={browser.navigate(link);dialog=""}){Text(link)}}}},
             confirmButton={TextButton(onClick={if(key=="bookmarks"&&validatedUrl(tab.url)!=null&&!tab.privateMode)settings.save(key,listOf(tab.url)+settings.values(key));dialog=""}){Text(if(key=="bookmarks")"Bookmark page"else "Close")}})
     }
-    if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
+    if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""},containerColor=MaterialTheme.colorScheme.background.copy(alpha=if(LocalGlass.current).91f else 1f),sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
         Column(Modifier.fillMaxWidth().padding(16.dp)){
             Text("Media",style=MaterialTheme.typography.headlineSmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){

@@ -24,7 +24,14 @@
     frames.set(v, {key, jpeg});
     return jpeg;
   }
+  let queued=false;
+  function schedule(){
+    if(queued || document.hidden)return;
+    queued=true;
+    setTimeout(()=>{queued=false;scan()},100);
+  }
   function scan() {
+    if(document.hidden)return;
     const media = [];
     const title = document.querySelector('meta[property="og:title"]')?.content || document.title || "";
     const poster = absolute(document.querySelector('meta[property="og:image"],meta[name="twitter:image"]')?.content);
@@ -71,7 +78,15 @@
       });
     }
   }
-  setInterval(scan,2500);
-  for (const event of ["loadedmetadata","loadeddata","playing","resize"]) document.addEventListener(event,scan,true);
+  // Coalesce player events. Background documents catch up once when visible.
+  document.addEventListener("visibilitychange",schedule);
+  if(typeof PerformanceObserver!=="undefined"){
+    const observer=new PerformanceObserver(entries=>{
+      if(entries.getEntries().some(r=>/\.(mp4|webm|mov|mkv|m4v|mp3|m4a|ogg|opus|flv|avi|wmv|3gp|m3u8|mpd)\/?(?:[?#]|$)/i.test(r.name)))schedule();
+    });
+    observer.observe({entryTypes:["resource"]});
+  }
+  setInterval(scan,10000);
+  for (const event of ["loadedmetadata","loadeddata","playing","resize"]) document.addEventListener(event,schedule,true);
   scan();
 })();

@@ -62,7 +62,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     }
     val backdrop=when{
         tab.privateMode->Color(0xff39215f)
-        home&&dark->Color(0xff16264c)
+        home&&dark->Color(0xff102439)
         else->colors.background
     }
     if(dialog=="Tabs"){
@@ -70,8 +70,8 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         return
     }
     Column(Modifier.fillMaxSize().background(backdrop)){
-        Row(Modifier.fillMaxWidth().padding(6.dp),verticalAlignment=Alignment.CenterVertically){
-            Surface(Modifier.weight(1f),shape=CircleShape,color=colors.surfaceVariant){
+        Row(Modifier.fillMaxWidth().padding(horizontal=9.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+            Box(Modifier.weight(1f).lens(28,colors.surface,.78f)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Box{
                         IconButton(onClick={expanded=true},modifier=Modifier.semantics{contentDescription="Search options"}){
@@ -161,7 +161,7 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
         }
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-            Icon(if(privateMode)Icons.Default.Lock else Icons.Default.Search,null,Modifier.size(38.dp),tint=Color(0xffa98afa))
+            Icon(if(privateMode)Icons.Default.Lock else Icons.Default.Search,null,Modifier.size(38.dp),tint=Color(0xff42aeef))
             Text(if(privateMode)"Private browsing" else "Browse",style=MaterialTheme.typography.headlineMedium,color=ink)
         }
         Spacer(Modifier.height(36.dp))
@@ -179,7 +179,7 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
                             else->domain.substringBefore('.').replaceFirstChar{it.uppercase()}
                         }
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable{if(url.isEmpty())open("Add shortcut")else browser.navigate(url)}.padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                            Box(Modifier.size(58.dp).background(MaterialTheme.colorScheme.surfaceVariant,CircleShape),contentAlignment=Alignment.Center){
+                            Box(Modifier.size(58.dp).lens(29,MaterialTheme.colorScheme.surface,.70f),contentAlignment=Alignment.Center){
                                 if(url.isBlank())Icon(Icons.Default.Add,null,tint=MaterialTheme.colorScheme.onSurface)
                                 else Box(Modifier.size(36.dp).background(listOf(Color(0xff386ed2),Color(0xff008638),Color(0xff5826a3),Color(0xff01786d))[url.hashCode().and(3)],RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){Text(label.take(1),color=Color.White,style=MaterialTheme.typography.titleLarge)}
                             }
@@ -192,7 +192,7 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
             }
         }else if(privateMode)Text("These tabs are excluded from saved tabs and history. Downloads stay on your device.",color=ink,modifier=Modifier.widthIn(max=420.dp))
         Spacer(Modifier.height(22.dp))
-        if(settings.flag("protection_button",true))FilledTonalButton(onClick={open("Extensions")}){Icon(Icons.Default.Lock,null,Modifier.size(17.dp));Spacer(Modifier.width(8.dp));Text("Manage protection")}
+        if(settings.flag("protection_button",true))TextButton(onClick={open("Extensions")},modifier=Modifier.lens(26).padding(horizontal=8.dp)){Icon(Icons.Default.Lock,null,Modifier.size(17.dp));Spacer(Modifier.width(8.dp));Text("Manage protection")}
     }
     if(dialog=="Add shortcut")AlertDialog(onDismissRequest={open("")},title={Text("Add shortcut")},text={OutlinedTextField(input,{input=it},singleLine=true,label={Text("Website URL")})},confirmButton={
         TextButton(onClick={shortcuts=(listOf(input.trim())+sites).distinct().take(16);settings.save("shortcuts",shortcuts);input="";open("")},enabled=validatedUrl(input)!=null){Text("Add")}
@@ -201,16 +201,20 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
 
 @Composable
 private fun MediaHandle(count:Int,onClick:()->Unit){
-    var x by remember{mutableFloatStateOf(.94f)}
-    var y by remember{mutableFloatStateOf(.94f)}
+    var x by androidx.compose.runtime.saveable.rememberSaveable{mutableFloatStateOf(.94f)}
+    var y by androidx.compose.runtime.saveable.rememberSaveable{mutableFloatStateOf(.94f)}
     BoxWithConstraints(Modifier.fillMaxSize()){
         val radius=with(LocalDensity.current){60.dp.toPx()}
         val w=(constraints.maxWidth-radius).coerceAtLeast(1f)
         val h=(constraints.maxHeight-radius).coerceAtLeast(1f)
-        FloatingActionButton(onClick=onClick,shape=CircleShape,modifier=Modifier.offset{IntOffset((x*w).roundToInt(),(y*h).roundToInt())}.size(58.dp)
+        Box(contentAlignment=Alignment.Center,modifier=Modifier.offset{IntOffset((x*w).roundToInt(),(y*h).roundToInt())}.size(58.dp)
             .pointerInput(w,h){detectDragGestures{change,delta->change.consume();x=(x+delta.x/w).coerceIn(0f,1f);y=(y+delta.y/h).coerceIn(0f,1f)}}
-            .semantics{contentDescription="Find media"}){
-            BadgedBox(badge={Badge{Text(count.toString())}}){Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(30.dp))}
+            .lens(29,Color(0xff078cda),.91f,6).clickable(onClick=onClick).semantics{contentDescription="Find media"}){
+            BadgedBox(badge={Badge{Text(count.toString())}}){Canvas(Modifier.size(27.dp)){
+                val pen=2.2.dp.toPx()
+                fun stroke(x:Float,y:Float,u:Float,v:Float)=drawLine(Color.White,androidx.compose.ui.geometry.Offset(size.width*x,size.height*y),androidx.compose.ui.geometry.Offset(size.width*u,size.height*v),pen,StrokeCap.Round)
+                stroke(.5f,.10f,.5f,.67f);stroke(.27f,.45f,.5f,.68f);stroke(.73f,.45f,.5f,.68f);stroke(.2f,.88f,.8f,.88f)
+            }}
         }
     }
 }
@@ -271,7 +275,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
         }
     }
     @Composable fun entry(icon:ImageVector,name:String,detail:String="",click:()->Unit={open(name)}){
-        Row(Modifier.fillMaxWidth().background(colors.surfaceVariant).clickable(onClick=click).padding(horizontal=17.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().clickable(onClick=click).padding(horizontal=17.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
             Icon(icon,null,tint=colors.onSurfaceVariant)
             Column(Modifier.weight(1f).padding(start=16.dp)){
                 Text(name,style=MaterialTheme.typography.titleMedium)
@@ -281,7 +285,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
             if(name=="More")Icon(if(more)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
         }
     }
-    ModalBottomSheet(onDismissRequest={open("")},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=colors.background){
+    ModalBottomSheet(onDismissRequest={open("")},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=if(LocalGlass.current)colors.background.copy(alpha=.89f)else colors.background){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=10.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             if(site)Row(Modifier.fillMaxWidth()){
                 action(Icons.Default.ArrowBack,"Back",tab.back){open("");tab.session.goBack()}
@@ -289,7 +293,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
                 action(Icons.Default.Share,"Share"){open("");context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,tab.url),"Share"))}
                 action(Icons.Default.Refresh,"Refresh"){open("");browser.reload()}
             }
-            Column(Modifier.clip(RoundedCornerShape(26.dp)),verticalArrangement=Arrangement.spacedBy(2.dp)){
+            Column(Modifier.lens(26,colors.surface,.83f),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 if(site){
                     entry(Icons.Default.Star,"Bookmark page"){settings.save("bookmarks",listOf(tab.url)+settings.values("bookmarks"));open("")}
                     entry(Icons.Default.Search,"Find in page")
@@ -313,7 +317,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
                     entry(Icons.Default.Refresh,"Legacy browser")
                 }
             }
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.surfaceVariant)){
+            Row(Modifier.fillMaxWidth().lens(24,colors.surface,.82f)){
                 action(Icons.Default.DateRange,"History"){open("History")}
                 action(Icons.Default.Star,"Bookmarks"){open("Bookmarks")}
                 action(Icons.Default.KeyboardArrowDown,"Downloads"){open("Downloads")}
@@ -324,7 +328,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
                     }
                 }
             }
-            Column(Modifier.clip(RoundedCornerShape(26.dp)),verticalArrangement=Arrangement.spacedBy(2.dp)){
+            Column(Modifier.lens(26,colors.surface,.83f),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 entry(Icons.Default.Settings,"Settings")
                 if(settings.flag("quit_clear",false))entry(Icons.Default.Close,"Quit and clear data"){
                     open("Quit")

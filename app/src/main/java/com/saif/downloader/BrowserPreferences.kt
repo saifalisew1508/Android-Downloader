@@ -91,7 +91,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
             }
         }
     }
-    Column(Modifier.fillMaxSize()){
+    GlassHeaderScreen(header={
         Row(Modifier.fillMaxWidth().heightIn(min=62.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
             IconButton(onClick={back()}){Icon(Icons.Default.ArrowBack,"Back")}
             if(searching&&section.isBlank()){
@@ -102,9 +102,10 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                 if(section.isEmpty())IconButton(onClick={searching=true}){Icon(Icons.Default.Search,"Search settings")}
             }
         }
+    }){inset->
         if(section.isEmpty()){
-            Column(Modifier.fillMaxWidth().verticalScroll(scroll)){
-                if(!searching)Surface(Modifier.fillMaxWidth().padding(10.dp),shape=RoundedCornerShape(10.dp),shadowElevation=3.dp){
+            Column(Modifier.fillMaxWidth().verticalScroll(scroll).then(inset)){
+                if(!searching)GlassPanel(Modifier.fillMaxWidth().padding(12.dp),24){
                     Row(Modifier.padding(20.dp),verticalAlignment=Alignment.CenterVertically){
                         Icon(Icons.Default.AccountCircle,null,Modifier.size(56.dp),tint=MaterialTheme.colorScheme.primary)
                         Column(Modifier.padding(start=16.dp)){
@@ -144,10 +145,11 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
             }
         }else key(section){
             if(section in listOf("Download Settings","Network","Feedback","Browser engine","Ad blocking","Delete browsing data","Customize","Auto convert to MP4")){
+                if(section=="Download Settings"||section=="Ad blocking")Spacer(inset)
                 if(section=="Download Settings")toggle("Floating download button","floating",true)
                 if(section=="Ad blocking")Option("Manage browser extensions","Install or enable a website blocker"){sheet="Extensions"}
-                Box(Modifier.weight(1f)){legacy(section)}
-            }else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())){
+                Box(Modifier.weight(1f).then(if(section=="Download Settings"||section=="Ad blocking")Modifier else inset)){legacy(section)}
+            }else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).then(inset)){
                 when(section){
                     "Browser Labs"->{
                         Text("Parallel media checks",Modifier.padding(18.dp),style=MaterialTheme.typography.titleMedium)
@@ -184,7 +186,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                     "Open links in apps"->toggle("Allow external links in legacy WebView","external_apps"){settings.externalApps=it}
                     "Data collection"->Text("History, bookmarks and preferences are stored locally. Searches go to the selected provider. Extensions and filter updates contact their publishers. Downloads use Android networking.",Modifier.padding(18.dp))
                     "About Android Downloader"->{
-                        Text("Android Downloader 0.13.0",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
+                        Text("Android Downloader 0.14.0",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
                         Option("Mozilla GeckoView","Mozilla Public License 2.0"){browser.newTab("https://www.mozilla.org/MPL/2.0/");exit()}
                         Option("Source code"){browser.newTab("https://github.com/saifalisew1508/Android-Downloader");exit()}
                     }

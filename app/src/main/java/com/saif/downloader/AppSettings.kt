@@ -125,6 +125,11 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         when(section){
             "Customize"->{
+                val glass=LocalGlassChoice.current
+                PreferenceRow("Liquid Glass","Translucent edges and depth. Battery Saver reduces effects.",glass.value,{
+                    glass.value=it;settings.setFlag("liquid",it)
+                })
+                HorizontalDivider()
                 Text("Appearance",style=MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     listOf("System","Light","Dark").forEach { FilterChip(theme==it,{onTheme(it)},{Text(it)}) }

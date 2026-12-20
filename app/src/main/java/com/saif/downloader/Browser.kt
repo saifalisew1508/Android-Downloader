@@ -104,7 +104,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
         if(token==pageToken())probes.getOrPut(token.first){PageProbeCache()}.put(source,result)
     }
     fun clearProbes(){probes[current]?.clear()}
-    fun mediaCount():Int=playback[current]?.size?.takeIf{it>0}?:observed[current]?.let{set->synchronized(set){set.count{isVideoRequest(it)}.coerceAtMost(12)}}?:0
+    fun mediaCount():Int=playback[current]?.size?.takeIf{it>0}?:observed[current]?.let{set->synchronized(set){set.count{isVideoRequest(it)}}}?:0
     fun adAllowed():Boolean=settings.values("ad_exceptions").contains(AdBlock.host(url))
     fun toggleSiteAds(){val host=AdBlock.host(url);if(host.isBlank())return;val list=settings.values("ad_exceptions");settings.save("ad_exceptions",if(host in list)list-host else list+host);reload()}
 

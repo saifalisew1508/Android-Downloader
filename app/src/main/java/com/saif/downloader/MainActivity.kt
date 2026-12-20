@@ -24,11 +24,19 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private val transfersFlow=MutableStateFlow<List<Transfer>>(emptyList())
+    private val requests=Channel<Unit>(Channel.CONFLATED)
+
     private var incoming by mutableStateOf("")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,7 +55,7 @@ class MainActivity : ComponentActivity() {
             val appScope=rememberCoroutineScope()
             fun queue(link:String,title:String?=null,request:MediaRequestContext=MediaRequestContext(),direct:MediaLinkResult?=null){
                 appScope.launch {
-                    try {withContext(Dispatchers.IO){if(title!=null)engine.enqueueStream(link,title,request)else engine.enqueue(link,direct?.request?:request,direct?.title,direct?.mime)}; page="Downloads"}
+                    try {withContext(Dispatchers.IO){if(title!=null)engine.enqueueStream(link,title,request)else engine.enqueue(link,direct?.request?:request,direct?.title,direct?.mime)}; requests.trySend(Unit);page="Downloads"}
                     catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,e.message?:"Download could not start",Toast.LENGTH_LONG).show()}
                 }
             }
@@ -55,6 +63,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 withContext(Dispatchers.IO) {
                     FilterProfile.entries.forEach { profile ->
+                        if(!settings.adBlock||!settings.filterEnabled(profile))return@forEach
                         val count=AdBlock.load(this@MainActivity,profile)
                         if(settings.adBlock&&settings.filterEnabled(profile)&&count==0)
                             runCatching{AdBlock.refresh(this@MainActivity,profile)}
@@ -62,9 +71,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(engine){
-                while(true){
-                    val completed=withContext(Dispatchers.IO){runCatching{engine.list().filter{it.complete}}.getOrDefault(emptyList())}
-                    for(entry in completed){
+                this@MainActivity.repeatOnLifecycle(Lifecycle.State.STARTED){
+                    while(true){
+                        val snapshot=withContext(Dispatchers.IO){runCatching{engine.list()}.getOrNull()}
+                        if(snapshot!=null)transfersFlow.value=snapshot
+                        if(snapshot!=null&&snapshot.none{it.active&&!it.pausedStream})requests.receive()
+                        else withTimeoutOrNull(1000L){requests.receive()}
+                    }
+                }
+            }
+            LaunchedEffect(engine){
+                transfersFlow.collect{entries->
+                    for(entry in entries){
+                        if(!entry.complete)continue
                         if(!settings.markHandled(entry.id))continue
                         if(settings.completionSound)runCatching{
                             android.media.RingtoneManager.getRingtone(this@MainActivity,android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION))?.play()
@@ -82,7 +101,6 @@ class MainActivity : ComponentActivity() {
                             catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,"MP4 conversion failed; original kept",Toast.LENGTH_LONG).show()}
                         }
                     }
-                    delay(1500)
                 }
             }
             val dark = when(theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
@@ -96,26 +114,26 @@ class MainActivity : ComponentActivity() {
                 }
             }
             MaterialTheme(colorScheme = if (dark) darkColorScheme(
-                background=Color(0xFF1C1B22),onBackground=Color(0xFFE5E9EF),
-                surface=Color(0xFF201E25),onSurface=Color(0xFFE5E9EF),
-                surfaceVariant=Color(0xFF323137),onSurfaceVariant=Color(0xFFAEB8C6),
-                primary=Color(0xFFC4AEFF),onPrimary=Color(0xFF28164E),
-                primaryContainer=Color(0xFF5635A1),onPrimaryContainer=Color(0xFFE5E9EF),
+                background=Color(0xFF101A25),onBackground=Color(0xFFE5E9EF),
+                surface=Color(0xFF213142),onSurface=Color(0xFFE5E9EF),
+                surfaceVariant=Color(0xFF2A4055),onSurfaceVariant=Color(0xFFB8C9D9),
+                primary=Color(0xFF6EC7FF),onPrimary=Color(0xFF002F4C),
+                primaryContainer=Color(0xFF136AA2),onPrimaryContainer=Color(0xFFE5E9EF),
                 secondaryContainer=Color(0xFF303F52),onSecondaryContainer=Color(0xFFE5E9EF),
                 outline=Color(0xFF687589),outlineVariant=Color(0xFF3C4654),
-                surfaceContainer=Color(0xFF25232A),surfaceContainerHigh=Color(0xFF302F35))
+                surfaceContainer=Color(0xFF1A2A3B),surfaceContainerHigh=Color(0xFF24374A))
                 else lightColorScheme(
-                background=Color(0xFFF7F7FC),onBackground=Color(0xFF1D1933),
-                surface=Color(0xFFFFFFFF),onSurface=Color(0xFF1D1933),
+                background=Color(0xFFEFF4F8),onBackground=Color(0xFF142535),
+                surface=Color(0xFFFFFFFF),onSurface=Color(0xFF142535),
                 surfaceVariant=Color(0xFFE1E7ED),onSurfaceVariant=Color(0xFF566476),
-                primary=Color(0xFF5735B7),onPrimary=Color.White,
-                primaryContainer=Color(0xFFD9E4F0),onPrimaryContainer=Color(0xFF1D1933),
-                secondaryContainer=Color(0xFFDCE5EE),onSecondaryContainer=Color(0xFF1D1933),
+                primary=Color(0xFF087BB6),onPrimary=Color.White,
+                primaryContainer=Color(0xFFD9E4F0),onPrimaryContainer=Color(0xFF142535),
+                secondaryContainer=Color(0xFFDCE5EE),onSecondaryContainer=Color(0xFF142535),
                 outline=Color(0xFF738194),outlineVariant=Color(0xFFC8D0D8),
-                surfaceContainer=Color(0xFFF3F5F7),surfaceContainerHigh=Color(0xFFF7F7FC))) {
-                GlassScene(dark) {
+                surfaceContainer=Color(0xFFF3F5F7),surfaceContainerHigh=Color(0xFFEFF4F8))) {
+                GlassScene(dark,settings) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                        if(page=="Downloads"||page=="Files") Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),
+                        if(page=="Downloads"||page=="Files") Row(Modifier.fillMaxWidth().padding(8.dp).lens(28).padding(horizontal=8.dp,vertical=4.dp),
                             verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
                             TextButton(onClick={page="Browser"}){Text("Browser")}
                             Text(page,color=MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.headlineSmall)
@@ -154,7 +172,7 @@ class MainActivity : ComponentActivity() {
         var url by rememberSaveable { mutableStateOf("") }
         var statusFilter by rememberSaveable { mutableStateOf(if(filesOnly) "Completed" else "All") }
         var kindFilter by rememberSaveable { mutableStateOf("All types") }
-        var transfers by remember { mutableStateOf(emptyList<Transfer>()) }
+        val transfers by transfersFlow.collectAsState()
         var deleting by remember { mutableStateOf<Transfer?>(null) }
         var submitting by remember { mutableStateOf(false) }
         var converter by remember { mutableStateOf(false) }
@@ -163,18 +181,9 @@ class MainActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         val clipboard = LocalClipboardManager.current
 
-        suspend fun refresh() {
-            transfers = withContext(Dispatchers.IO) { engine.list() }
-        }
+        fun refresh(){requests.trySend(Unit)}
+        LaunchedEffect(engine,filesOnly){refresh()}
         LaunchedEffect(shared) { if (shared.isNotBlank()) { url = shared; consumed() } }
-        LaunchedEffect(engine) {
-            while (true) {
-                try { refresh() } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                }
-                delay(1000)
-            }
-        }
         fun download(value: String, clear: Boolean = false, streamTitle:String?=null) {
             if (submitting) return
             submitting = true
