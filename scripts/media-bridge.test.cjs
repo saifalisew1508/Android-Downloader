@@ -45,3 +45,22 @@ listeners.loadeddata();
 assert.equal(calls,1);
 timer();
 assert.equal(sent.flat().length,89);
+
+// A MediaSource player can expose only a blob URL, with HLS URLs in performance entries.
+main.currentSrc="blob:https://media.test/test";
+main.querySelectorAll=()=>[];
+doc.title="Mountain walk";
+const manifest="https://cdn.test/_TPL_.av1.mp4.m3u8";
+resources.push({name:manifest});
+scan();
+const playlist=()=>sent.flat().filter(m=>m.url===manifest).at(-1);
+assert.equal(playlist().title,"Mountain walk");
+assert.equal(playlist().poster,"https://media.test/poster.jpg");
+assert.equal(playlist().hintSeconds,90);
+assert.ok(!playlist().playback&&!playlist().height);
+assert.match(playlist().frame,/^data:image/);
+doc.querySelectorAll=s=>s.startsWith("script")?[{textContent:JSON.stringify({"@graph":[{"@type":"VideoObject",name:"Exact match",contentUrl:manifest,thumbnailUrl:["/cover.jpg"]}]})}]:players;
+scan();
+assert.equal(playlist().title,"Exact match");
+assert.equal(playlist().poster,"https://media.test/cover.jpg");
+assert.ok(!playlist().inferred);

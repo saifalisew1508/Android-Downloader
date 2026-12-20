@@ -24,6 +24,33 @@
     frames.set(v, {key, jpeg});
     return jpeg;
   }
+  function titleOf(...values) {
+    for (const raw of values) {
+      if (typeof raw !== "string") continue;
+      const text=raw.replace(/\s+/g," ").trim();
+      if (text && !/^(?:play(?: video)?|video(?: player)?|player|loading[.…]*|untitled|https?:\/\/.*|.*\.(?:mp4|m3u8|mpd|webm)(?:[?#].*)?)$/i.test(text))
+        return text.slice(0,160);
+    }
+    return "";
+  }
+  function videoObjects(){
+    const found=[];
+    function visit(node,depth){
+      if (!node || typeof node!=="object" || depth>5 || found.length>=24) return;
+      if(Array.isArray(node)){node.slice(0,48).forEach(n=>visit(n,depth+1));return;}
+      if([node["@type"]].flat().some(t=>typeof t==="string" && /(?:^|\/)VideoObject$/i.test(t))){
+        const image=[node.thumbnailUrl || node.image].flat()[0];
+        found.push({url:absolute(node.contentUrl),title:titleOf(node.name,node.headline),poster:absolute(image?.url||image)});
+      }
+      for(const key of ["@graph","mainEntity","video","itemListElement","item"])visit(node[key],depth+1);
+    }
+    for(const el of [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0,12)){
+      if(!el.textContent || el.textContent.length>350000)continue;
+      try{visit(JSON.parse(el.textContent),0)}catch{}
+    }
+    return found;
+  }
+  let lastPage=document.baseURI, since=0;
   let queued=false;
   function schedule(){
     if(queued || document.hidden)return;
@@ -33,9 +60,32 @@
   function scan() {
     if(document.hidden)return;
     const media = [];
-    const title = document.querySelector('meta[property="og:title"]')?.content || document.title || "";
-    const poster = absolute(document.querySelector('meta[property="og:image"],meta[name="twitter:image"]')?.content);
+    if(lastPage!==document.baseURI){
+      lastPage=document.baseURI;
+      since=(performance.now?.()||0)-1500;
+      sent.clear();
+    }
+    const objects=videoObjects();
+    const unique=objects.length===1?objects[0]:null;
+    const meta=k=>document.querySelector('meta[property="'+k+'"],meta[name="'+k+'"]')?.content;
+    const session=navigator.mediaSession?.metadata;
+    const title=titleOf(unique?.title,session?.title,meta("og:title"),meta("twitter:title"),
+      document.querySelector('main h1,article h1,h1')?.textContent,document.title);
+    const poster=unique?.poster||absolute(meta("og:image"))||absolute(meta("twitter:image"))||
+      absolute(session?.artwork?.[0]?.src)||absolute(document.querySelector('link[rel="image_src"]')?.href);
     const players = [...document.querySelectorAll("video,audio")];
+    const eligible=players.filter(v=>!v.mediaKeys&&!v.closest("[data-ad-slot],[data-ad-client],.video-ad,.ad-container,ins.adsbygoogle"));
+    const playing=eligible.filter(v=>!v.paused&&v.readyState>=1);
+    const main=playing.length===1?playing[0]:eligible.length===1?eligible[0]:null;
+    function describe(v,exact){
+      const local=v?.closest?.('figure')?.querySelector?.('figcaption')?.textContent;
+      return {
+        title:titleOf(exact?.title,v?.title,v?.getAttribute?.("data-title"),local,v===main?title:""),
+        poster:absolute(v?.poster||v?.dataset?.poster)||exact?.poster||(v===main?poster:"")
+      };
+    }
+    const hint=main?{...describe(main,objects.find(o=>o.url&&o.url===absolute(main.currentSrc))),
+      frame:frame(main),hintSeconds:Number.isFinite(main.duration)?main.duration:null}:null;
     const excluded = new Set();
     const byUrl = new Map();
     function add(src, details = {}) {
@@ -50,7 +100,7 @@
         for (const src of [v.currentSrc,v.src,...children.map(e=>e.src)]) excluded.add(absolute(src));
         continue;
       }
-      const info = {title:(v.title || title).slice(0,160), poster:absolute(v.poster || v.dataset.poster) || poster};
+      const info = describe(v,objects.find(o=>o.url&&o.url===absolute(v.currentSrc||v.src)));
       if (v.readyState >= 1) add(v.currentSrc,{...info,playback:true,frame:frame(v),
         duration:Number.isFinite(v.duration)?v.duration:null,width:v.videoWidth,height:v.videoHeight});
       add(v.src,info);
@@ -60,7 +110,19 @@
       for (const r of performance.getEntriesByType("resource")) {
         if (/\.(mp4|webm|mov|mkv|m4v|mp3|m4a|ogg|opus|flv|avi|wmv|3gp|m3u8|mpd)\/?(?:[?#]|$)/i.test(r.name)
             && !/(?:^|\/)(?:init|chunk|segment|frag)[-_]?\d*\.mp4(?:[?#]|$)/i.test(r.name))
-          add(r.name);
+        {
+          if(r.startTime<since)continue;
+          const exact=objects.find(o=>o.url===r.name);
+          if(exact)add(r.name,{title:exact.title,poster:exact.poster});
+          else if(/\.(m3u8|mpd)\/?(?:[?#]|$)/i.test(r.name)&&objects.length<=1){
+            // A blob player has no HTTP currentSrc. Its playlist is a network observation.
+            // Never mark it as direct playback or use display dimensions as variant resolution.
+            if(hint)add(r.name,{...hint,inferred:true});
+            else if(!players.length&&(unique||title||poster))
+              add(r.name,{title,poster,inferred:true});
+            else add(r.name);
+          }else add(r.name);
+        }
       }
     }
     for (const [url,item] of byUrl) {
@@ -85,6 +147,9 @@
       if(entries.getEntries().some(r=>/\.(mp4|webm|mov|mkv|m4v|mp3|m4a|ogg|opus|flv|avi|wmv|3gp|m3u8|mpd)\/?(?:[?#]|$)/i.test(r.name)))schedule();
     });
     observer.observe({entryTypes:["resource"]});
+  }
+  if(typeof MutationObserver!=="undefined"&&document.head){
+    new MutationObserver(schedule).observe(document.head,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["content"]});
   }
   setInterval(scan,10000);
   for (const event of ["loadedmetadata","loadeddata","playing","resize"]) document.addEventListener(event,schedule,true);

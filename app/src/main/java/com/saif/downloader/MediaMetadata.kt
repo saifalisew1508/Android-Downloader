@@ -4,14 +4,15 @@ import java.net.URI
 import java.time.Duration
 import java.util.Locale
 
-data class MediaVariant(val label:String,val bandwidth:Long?,val url:String?=null)
+data class MediaVariant(val label:String,val bandwidth:Long?,val url:String?=null,val resolution:String?=null)
 data class MediaLinkResult(
     val url:String, val kind:String, val title:String="", val thumbnail:String?=null,
     val duration:Double?=null,val width:Int?=null,val height:Int?=null,val bytes:Long?=null,
     val mime:String?=null,val variants:List<MediaVariant> = emptyList(),
     val isProtected:Boolean=false,val live:Boolean=false,val verified:Boolean=false,
     val estimatedBytes:Long?=null,val requiresMuxer:Boolean=false,
-    val playerFile:Boolean=false,val thumbnailFrame:String?=null,val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null
+    val playerFile:Boolean=false,val thumbnailFrame:String?=null,val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null,
+    val inferred:Boolean=false,val hintSeconds:Double?=null
 )
 
 private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv","flv","asf","wmv",
@@ -56,7 +57,7 @@ fun parseHls(text:String,base:String):MediaLinkResult? {
             val link=lines.getOrNull(index+1)?.takeUnless{it.startsWith("#")||it.isBlank()}
                 ?.let{runCatching{URI(base).resolve(it).toString()}.getOrNull()}?.let(::validatedUrl)
             val label=res?.let{"${it.groupValues[2]}p"} ?: bandwidth?.let{"${it/1000} kbps"} ?: "Variant"
-            variants+=MediaVariant(label,bandwidth,link)
+            variants+=MediaVariant(label,bandwidth,link,res?.let{it.groupValues[1]+" × "+it.groupValues[2]})
         }
     }
     val duration=lines.mapNotNull{if(it.startsWith("#EXTINF:"))it.substringAfter(':').substringBefore(',').toDoubleOrNull() else null}
@@ -103,8 +104,8 @@ internal class PageProbeCache {
         if((!cached.verified&&age>30_000_000_000L)||
            (source.playback&&!cached.playback&&!cached.verified)||
            (cached.finalUrl!=null&&cached.finalUrl!=source.url&&age>120_000_000_000L))return null
-        cached.copy(title=source.title.ifBlank{cached.title},thumbnail=source.thumbnail?:cached.thumbnail,
-            thumbnailFrame=source.thumbnailFrame?:cached.thumbnailFrame,duration=source.duration?:cached.duration,
+        cached.copy(inferred=source.inferred,hintSeconds=source.hintSeconds,title=source.title.ifBlank{cached.title},thumbnail=source.thumbnail?:cached.thumbnail.takeUnless{cached.inferred},
+            thumbnailFrame=source.thumbnailFrame?:cached.thumbnailFrame.takeUnless{cached.inferred},duration=source.duration?:cached.duration,
             width=source.width?:cached.width,height=source.height?:cached.height,playback=source.playback)
     }
     fun put(source:MediaLinkResult,result:MediaLinkResult){

@@ -280,12 +280,13 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
             if(closed||tab!=current||gen!=(generations[tab]?:0)){onResult(emptyList());return@capturePlayback}
             val request=MediaRequestContext(publicOrigin(active.url),active.settings.userAgentString)
             val primary=playback[tab]?.values?.toList().orEmpty().reversed()
+            val pageTitle=active.title.orEmpty().take(160).takeIf{it.isNotBlank()&&!it.startsWith("http",true)}
             val candidates=linkedMapOf<String,MediaLinkResult>()
             primary.filterNot{AdBlock.blocked(it.url,AdBlock.host(active.url.orEmpty()),settings)}.forEach{candidates[it.url]=it}
             val requests=observed[tab]
             if(requests!=null)synchronized(requests){
                 requests.toList().asReversed().filterNot{AdBlock.blocked(it,AdBlock.host(active.url.orEmpty()),settings)}.sortedBy{if(mediaFormat(it) in listOf("HLS","DASH"))0 else if(isVideoRequest(it))1 else 2}
-                    .forEach{link->candidates.putIfAbsent(link,MediaLinkResult(link,mediaFormat(link),title=mediaFileTitle(link),request=request))}
+                    .forEach{link->candidates.putIfAbsent(link,MediaLinkResult(link,mediaFormat(link),title=pageTitle?.takeIf{mediaFormat(link) in listOf("HLS","DASH")&&primary.size<=1}?:mediaFileTitle(link),request=request))}
             }
             onResult(candidates.values.toList())
         }
@@ -464,9 +465,19 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
 @Composable
 internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->Unit,onPreview:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit) {
     val context=LocalContext.current
-    val enriched=item
+    var overrideName by remember(item.url,item.height){mutableStateOf("")}
+    val enriched=if(overrideName.isBlank())item else item.copy(title=overrideName)
+    var editingTitle by remember(item.url){mutableStateOf(false)}
+    if(editingTitle){
+        var draft by remember(item.url){mutableStateOf(enriched.title)}
+        AlertDialog(onDismissRequest={editingTitle=false},title={Text("Video title")},text={
+            OutlinedTextField(draft,{draft=it.take(160)},label={Text("Name for this download")},maxLines=4)
+        },confirmButton={TextButton(onClick={overrideName=draft.trim();editingTitle=false},enabled=draft.isNotBlank()){Text("Save")}},
+            dismissButton={TextButton(onClick={editingTitle=false}){Text("Cancel")}})
+    }
     var selected by remember(enriched.url){mutableStateOf<MediaVariant?>(null)}
-    val quality=selected?:enriched.variants.firstOrNull()
+    val quality=selected?.takeIf{it in enriched.variants}?:enriched.variants.firstOrNull()
+    val variantSize=quality?.bandwidth?.let{rate->enriched.duration?.takeIf{!enriched.live}?.let{(rate*it/8).toLong()}}
     val format=displayMediaFormat(enriched)
     var showLink by remember(enriched.url){mutableStateOf(false)}
     val sourceLink=quality?.url?:enriched.url
@@ -499,7 +510,10 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                     Box(contentAlignment=Alignment.Center){Text(if(enriched.kind=="Audio")"♫" else "▶",style=MaterialTheme.typography.headlineMedium)}
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(enriched.title.ifBlank{Uri.parse(enriched.url).lastPathSegment?:enriched.kind},style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Row(Modifier.fillMaxWidth().clickable{editingTitle=true},verticalAlignment=Alignment.CenterVertically){
+                        Text(enriched.title.ifBlank{Uri.parse(enriched.url).lastPathSegment?:enriched.kind},Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=3,overflow=TextOverflow.Ellipsis)
+                        Text(" ✎",color=MaterialTheme.colorScheme.primary)
+                    }
                     Text(listOfNotNull(format,enriched.height?.let{"${it}p"},
                         if(enriched.live)"Live" else enriched.duration?.let{formatDuration(it)}).joinToString(" · "),
                         style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
@@ -507,8 +521,10 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                 }
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text(if(enriched.height!=null&&enriched.width!=null)"${enriched.width} × ${enriched.height}" else if(enriched.height!=null)"${enriched.height}p" else "Resolution unknown",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(quality?.resolution?:quality?.label?.takeIf{it.endsWith("p")}?:if(enriched.height!=null&&enriched.width!=null)"${enriched.width} × ${enriched.height}" else if(enriched.height!=null)"${enriched.height}p" else "Resolution unknown",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(when{
+                    variantSize!=null -> "≈ "+Formatter.formatShortFileSize(context,variantSize)
+                    quality!=null -> "Size unknown"
                     enriched.bytes!=null -> Formatter.formatShortFileSize(context,enriched.bytes!!)
                     enriched.estimatedBytes!=null -> "≈ "+Formatter.formatShortFileSize(context,enriched.estimatedBytes!!)
                     else -> "Size unknown"

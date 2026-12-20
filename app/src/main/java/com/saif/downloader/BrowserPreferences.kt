@@ -278,7 +278,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                     "Open links in apps"->toggle("Allow external links in legacy WebView","external_apps"){settings.externalApps=it}
                     "Data collection"->Text("History, bookmarks and preferences are stored locally. Searches go to the selected provider. Extensions and filter updates contact their publishers. Downloads use Android networking.",Modifier.padding(18.dp))
                     "About Velox"->{
-                        Text("Velox 0.17.0",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
+                        Text("Velox 0.17.1",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
                         Option("Mozilla GeckoView","Mozilla Public License 2.0"){browser.newTab("https://www.mozilla.org/MPL/2.0/");exit()}
                         Option("Source code"){browser.newTab("https://github.com/saifalisew1508/Android-Downloader");exit()}
                     }

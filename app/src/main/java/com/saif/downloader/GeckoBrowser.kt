@@ -121,7 +121,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     val secs=item.optDouble("duration").takeIf{it.isFinite()&&it>0}
                     val frame=item.optString("frame").takeIf{it.startsWith("data:image/jpeg;base64,")&&it.length<80000}
                     val poster=validatedUrl(item.optString("poster"))
-                    val media=MediaLinkResult(link,type,title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
+                    val media=MediaLinkResult(link,type,inferred=item.optBoolean("inferred"),hintSeconds=item.optDouble("hintSeconds").takeIf{it.isFinite()&&it>0},title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
                     val key=link+":"+(height?:0)
                     // Replace the early no-metadata observation rather than duplicating it.
                     if(height!=null)tab.sources.remove(link+":0")
@@ -300,7 +300,16 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             }
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                items(results){item->MediaResultCard(item,{dialog="";onVerifiedDownload(it)},{preview=it;dialog=""},{url,title,request->dialog="";onStream(url,title,request)})}
+                items(results){item->
+                    val seconds=item.duration
+                    val hint=item.hintSeconds
+                    val mismatch=item.inferred&&seconds!=null&&hint!=null&&kotlin.math.abs(seconds-hint)>maxOf(3.0,seconds*.02)
+                    val display=when{
+                        mismatch->item.copy(title=mediaFileTitle(item.url),thumbnail=null,thumbnailFrame=null)
+                        item.inferred&&item.title==mediaFileTitle(item.url)&&tab.title.isNotBlank()&&!tab.title.startsWith("http",true)->item.copy(title=tab.title.take(160))
+                        else->item
+                    }
+                    MediaResultCard(display,{dialog="";onVerifiedDownload(it)},{preview=it;dialog=""},{url,title,request->dialog="";onStream(url,title,request)})}
             }
         }
     }
