@@ -153,7 +153,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         val c=connection(link)
         try{
             val type=c.contentType.orEmpty().lowercase()
-            require(!type.startsWith("text/") && !type.contains("json")){"Invalid segment response"}
+            require(!type.startsWith("text/html") && !type.contains("json") && (!type.startsWith("text/") || ts)){"Invalid segment response"}
             c.inputStream.use{input->file.outputStream().use{out->
                 val buf=ByteArray(64*1024)
                 while(true){

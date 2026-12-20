@@ -1,0 +1,192 @@
+package com.saif.downloader
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+
+private val groups=linkedMapOf(
+    "General" to listOf("Search","Tabs","Homepage","Customize","Passwords","Autofill","Accessibility","Language","Translations"),
+    "Privacy and security" to listOf("Private browsing","HTTPS-Only Mode","DNS over HTTPS","Enhanced Tracking Protection","Site settings","Delete browsing data","Delete browsing data on quit","Notifications","Data collection"),
+    "Advanced" to listOf("Extensions","Ad blocking","Open links in apps","Download Settings","Auto convert to MP4","Network","Browser engine","Remote debugging via USB","Local Network Access / Nearby Devices"),
+    "About" to listOf("Feedback","About Android Downloader")
+)
+
+@Composable
+private fun Option(label:String,detail:String="",click:()->Unit){
+    Column(Modifier.fillMaxWidth().clickable(onClick=click).padding(horizontal=18.dp,vertical=15.dp)){
+        Text(label,style=MaterialTheme.typography.bodyLarge)
+        if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoBrowser,exit:()->Unit,clear:()->Unit,legacy:@Composable (String)->Unit){
+    val context=LocalContext.current
+    var section by rememberSaveable{mutableStateOf("")}
+    var searching by rememberSaveable{mutableStateOf(false)}
+    var query by rememberSaveable{mutableStateOf("")}
+    var sheet by remember{mutableStateOf("")}
+    var confirm by remember{mutableStateOf(false)}
+    val scroll=rememberScrollState()
+    fun back(){
+        when{
+            section.isNotEmpty()->section=""
+            searching->{searching=false;query=""}
+            else->exit()
+        }
+    }
+    BackHandler{back()}
+    fun launch(action:String,packageUri:Boolean=false){
+        val intent=Intent(action)
+        if(packageUri)intent.data=Uri.parse("package:"+context.packageName)
+        if(action==Settings.ACTION_APP_NOTIFICATION_SETTINGS)intent.putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName)
+        runCatching{context.startActivity(intent)}.onFailure{context.startActivity(Intent(Settings.ACTION_SETTINGS))}
+    }
+    fun detail(name:String)=when(name){
+        "Search"->settings.choice("engine","Google")
+        "Tabs"->if(settings.restoreTabs)"Restore tabs" else "Start fresh"
+        "Homepage"->if(settings.restoreTabs&&!settings.flag("home_start",false))"Open on last tab" else "Open on homepage"
+        "Customize"->theme
+        "Language"->settings.choice("language","System")
+        "HTTPS-Only Mode"->settings.choice("https","Off")
+        "Enhanced Tracking Protection"->settings.choice("protection","Standard")
+        "DNS over HTTPS"->Uri.parse(settings.geckoDns).host?:"System DNS"
+        "Delete browsing data on quit"->if(settings.flag("quit_clear",false))"On" else "Off"
+        "Open links in apps"->if(settings.externalApps)"Allow in legacy WebView" else "Off"
+        "Notifications"->if(context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())"Allowed" else "Not allowed"
+        "Network"->"Private DNS and VPN"
+        "Download Settings"->"Wi-Fi, storage, history and transfer limits"
+        "Extensions"->"uBlock Origin, Ghostery and AdGuard"
+        else->""
+    }
+    @Composable fun toggle(label:String,key:String,default:Boolean=false,save:(Boolean)->Unit={settings.setFlag(key,it)}){
+        var checked by remember(key){mutableStateOf(settings.flag(key,default))}
+        Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
+            Text(label,Modifier.weight(1f))
+            Switch(checked,{checked=it;save(it)})
+        }
+    }
+    @Composable fun options(key:String,values:List<String>,default:String=values.first()){
+        var current by remember(key){mutableStateOf(settings.choice(key,default))}
+        values.forEach{value->
+            Row(Modifier.fillMaxWidth().clickable{
+                current=value;settings.choose(key,value);browser.applyPreferences()
+            }.padding(horizontal=18.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically){
+                RadioButton(selected=current==value,onClick=null)
+                Spacer(Modifier.width(16.dp))
+                Text(if(key=="zoom"&&value!="System")value+"%" else if(key=="language"&&value!="System")java.util.Locale.forLanguageTag(value).displayName else value)
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize()){
+        Row(Modifier.fillMaxWidth().heightIn(min=62.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
+            IconButton(onClick={back()}){Icon(Icons.Default.ArrowBack,"Back")}
+            if(searching&&section.isBlank()){
+                OutlinedTextField(query,{query=it},Modifier.weight(1f),placeholder={Text("Search settings")},singleLine=true)
+                IconButton(onClick={query="";searching=false}){Icon(Icons.Default.Close,"Close search")}
+            }else{
+                Text(section.ifBlank{"Settings"},Modifier.weight(1f).padding(horizontal=8.dp),style=MaterialTheme.typography.headlineSmall)
+                if(section.isEmpty())IconButton(onClick={searching=true}){Icon(Icons.Default.Search,"Search settings")}
+            }
+        }
+        if(section.isEmpty()){
+            Column(Modifier.fillMaxWidth().verticalScroll(scroll)){
+                if(!searching)Surface(Modifier.fillMaxWidth().padding(10.dp),shape=RoundedCornerShape(10.dp),shadowElevation=3.dp,onClick={section="Private browsing"}){
+                    Row(Modifier.padding(20.dp),verticalAlignment=Alignment.CenterVertically){
+                        Icon(Icons.Default.AccountCircle,null,Modifier.size(56.dp),tint=MaterialTheme.colorScheme.primary)
+                        Column(Modifier.padding(start=16.dp)){
+                            Text("Local profile",style=MaterialTheme.typography.titleMedium)
+                            Text("Tabs and bookmarks stay on this device",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                var matches=0
+                groups.forEach{(heading,entries)->
+                    val visible=entries.filter{(heading+" "+it+" "+detail(it)).contains(query.trim(),true)}
+                    matches+=visible.size
+                    if(visible.isNotEmpty()){
+                        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                        Text(heading,Modifier.padding(18.dp),style=MaterialTheme.typography.labelLarge)
+                        visible.forEach{name->
+                            if(name=="Remote debugging via USB"){
+                                var debug by remember{mutableStateOf(browser.runtime.settings.getRemoteDebuggingEnabled())}
+                                Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Text(name,Modifier.weight(1f))
+                                    Switch(debug,{debug=it;browser.runtime.settings.setRemoteDebuggingEnabled(it)})
+                                }
+                            }else Option(name,detail(name)){
+                                when(name){
+                                    "Extensions","DNS over HTTPS"->sheet=name
+                                    "Notifications"->launch(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    "Local Network Access / Nearby Devices"->launch(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)
+                                    "Passwords"->launch("android.settings.CREDENTIAL_PROVIDER")
+                                    "Autofill"->launch("android.settings.AUTOFILL_SETTINGS")
+                                    else->section=name
+                                }
+                            }
+                        }
+                    }
+                }
+                if(matches==0)Text("No settings found",Modifier.padding(18.dp))
+            }
+        }else key(section){
+            if(section in listOf("Download Settings","Network","Feedback","Browser engine","Ad blocking","Delete browsing data","Customize","Auto convert to MP4")){
+                if(section=="Download Settings")toggle("Floating download button","floating",true)
+                if(section=="Ad blocking")Option("Manage browser extensions","Install or enable a website blocker"){sheet="Extensions"}
+                Box(Modifier.weight(1f)){legacy(section)}
+            }else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())){
+                when(section){
+                    "Search"->options("engine",searchEngines.keys.toList())
+                    "Tabs"->toggle("Restore tabs on startup","restore_tabs",true){settings.restoreTabs=it;browser.persist()}
+                    "Homepage"->{
+                        toggle("Start on the homepage","home_start")
+                        toggle("Show site shortcuts","shortcuts_visible",true)
+                        toggle("Show protection shortcut","protection_button",true)
+                    }
+                    "Accessibility"->options("zoom",listOf("System","80","100","120","150","180"))
+                    "Language"->{
+                        Text("Preferred website language",Modifier.padding(18.dp))
+                        options("language",listOf("System","en","hi","ur","bn","ar","fr","de","es","it","ja","ko","pt","ru","zh"))
+                    }
+                    "Translations"->Option("Find translation extensions","Browse Mozilla Add-ons"){
+                        browser.newTab("https://addons.mozilla.org/android/search/?q=translate");exit()
+                    }
+                    "Private browsing"->{
+                        toggle("Start in a private tab","private_start")
+                        Option("Open private tab","Private tabs are excluded from saved tabs and history"){browser.newTab(privateMode=true);exit()}
+                    }
+                    "HTTPS-Only Mode"->options("https",listOf("Off","Private tabs","All tabs"))
+                    "Enhanced Tracking Protection"->options("protection",listOf("Standard","Strict","Off"))
+                    "Site settings"->{
+                        toggle("Allow cookies","cookies",true){settings.cookies=it;browser.applyCookies()}
+                        Option("Clear site storage","Removes cookies and site data, history and open tabs"){confirm=true}
+                    }
+                    "Delete browsing data on quit"->toggle("Show Quit and clear data in the browser menu","quit_clear")
+                    "Open links in apps"->toggle("Allow external links in legacy WebView","external_apps"){settings.externalApps=it}
+                    "Data collection"->Text("History, bookmarks and preferences are stored locally. Searches go to the selected provider. Extensions and filter updates contact their publishers. Downloads use Android networking.",Modifier.padding(18.dp))
+                    "About Android Downloader"->{
+                        Text("Android Downloader 0.13.0",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
+                        Option("Mozilla GeckoView","Mozilla Public License 2.0"){browser.newTab("https://www.mozilla.org/MPL/2.0/");exit()}
+                        Option("Source code"){browser.newTab("https://github.com/saifalisew1508/Android-Downloader");exit()}
+                    }
+                }
+            }
+        }
+    }
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Clear data and close tabs?")},confirmButton={TextButton(onClick={confirm=false;clear()}){Text("Clear")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
+    if(sheet=="Extensions")GeckoExtensions(browser){sheet=""}
+    if(sheet=="DNS over HTTPS")GeckoDnsDialog(browser,settings){sheet=""}
+}

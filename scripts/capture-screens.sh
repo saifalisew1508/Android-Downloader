@@ -60,6 +60,7 @@ python3 - "$fixture" >/tmp/downloader-fixture.log 2>&1 <<'PYTHON' &
 import os, re, sys, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 class Handler(SimpleHTTPRequestHandler):
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".ts": "video/mp2t", ".m3u8": "application/vnd.apple.mpegurl"}
     def send_head(self):
         self.remaining = None
         if self.path.endswith(".ts"):

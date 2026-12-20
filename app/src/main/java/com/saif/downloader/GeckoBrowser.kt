@@ -20,6 +20,8 @@ import org.mozilla.geckoview.*
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 
 private const val MEDIA_EXTENSION="media-bridge@android-downloader.local"
@@ -50,13 +52,30 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     private var extension:WebExtension?=null
     private var closed=false
     init{
-        applyDns(settings.geckoDns);applyCookies()
+        applyDns(settings.geckoDns);applyCookies();applyPreferences()
         val urls=if(settings.restoreTabs)settings.values("gecko_tabs").filter{validatedUrl(it)!=null}.take(12)else emptyList()
         if(urls.isEmpty())newTab()else urls.forEach{newTab(it)}
         selected=0
+        if(settings.flag("private_start",false))newTab(privateMode=true)
+        else if(urls.isNotEmpty()&&settings.flag("home_start",false))newTab()
         controller.ensureBuiltIn("resource://android/assets/media-bridge/",MEDIA_EXTENSION).accept({ext->
             if(!closed&&ext!=null){extension=ext;tabs.forEach{attachBridge(it,ext)};bridgeStatus="Media detector ready";tabs.filter{it.url.isNotBlank()}.forEach{it.session.reload()}}
         },{error->bridgeStatus="Media detector failed: "+(error?.message?:"Unknown error")})
+    }
+    fun applyPreferences(){
+        val protection=settings.choice("protection","Standard")
+        runtime.settings.contentBlocking.setAntiTracking(if(protection=="Strict")ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.DEFAULT)
+        tabs.forEach{it.session.settings.setUseTrackingProtection(protection!="Off")}
+        runtime.settings.setAllowInsecureConnections(when(settings.choice("https","Off")){
+            "All tabs"->GeckoRuntimeSettings.HTTPS_ONLY
+            "Private tabs"->GeckoRuntimeSettings.HTTPS_ONLY_PRIVATE
+            else->GeckoRuntimeSettings.ALLOW_ALL
+        })
+        val scale=settings.choice("zoom","System").toIntOrNull()
+        runtime.settings.setAutomaticFontSizeAdjustment(scale==null)
+        if(scale!=null)runtime.settings.setFontSizeFactor(scale/100f)
+        val locale=settings.choice("language","System")
+        runtime.settings.setLocales(if(locale=="System")null else arrayOf(locale))
     }
     fun applyDns(endpoint:String){
         if(endpoint.isBlank())runtime.settings.setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_DISABLED)
@@ -74,7 +93,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         settings.save("gecko_tabs",emptyList());settings.save("history",emptyList());settings.save("searches",emptyList())
         tabs.forEach{it.session.close()};tabs.clear();newTab()
     }
-    fun persist(){if(settings.restoreTabs)settings.save("gecko_tabs",tabs.filter{!it.privateMode}.map{it.url})}
+    fun persist(){if(settings.restoreTabs)settings.save("gecko_tabs",tabs.filter{!it.privateMode}.sortedByDescending{it===tabs.getOrNull(selected)}.map{it.url})}
     private fun attachBridge(tab:GeckoTab,ext:WebExtension){
         tab.session.webExtensionController.setMessageDelegate(ext,object:WebExtension.MessageDelegate{
             override fun onMessage(nativeApp:String,message:Any,sender:WebExtension.MessageSender):GeckoResult<Any>?{
@@ -82,7 +101,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 val page=validatedUrl(sender.url.orEmpty())?:return null
                 if(tab.url.isBlank())return null
                 val array=message.optJSONArray("media")?:return null
-                for(i in 0 until minOf(array.length(),12)){
+                for(i in 0 until array.length()){
                     val item=array.optJSONObject(i)?:continue
                     val link=validatedUrl(item.optString("url"))?:continue
                     if(AdBlock.blocked(link,AdBlock.host(tab.url),settings))continue
@@ -92,12 +111,12 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     val secs=item.optDouble("duration").takeIf{it.isFinite()&&it>0}
                     val frame=item.optString("frame").takeIf{it.startsWith("data:image/jpeg;base64,")&&it.length<80000}
                     val poster=validatedUrl(item.optString("poster"))
-                    val media=MediaLinkResult(link,type,title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=true,request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
+                    val media=MediaLinkResult(link,type,title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
                     val key=link+":"+(height?:0)
                     // Replace the early no-metadata observation rather than duplicating it.
                     if(height!=null)tab.sources.remove(link+":0")
                     if(height==null&&tab.sources.values.any{it.url==link&&it.height!=null})continue
-                    if(tab.sources.size>=16&&!tab.sources.containsKey(key))continue
+                    if(!media.playback&&tab.sources[key]?.playback==true)continue
                     if(tab.sources[key]!=media)tab.sources[key]=media
                 }
                 return null
@@ -107,6 +126,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     fun newTab(url:String="",privateMode:Boolean=false){
         if(tabs.size>=20)return
         val session=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(privateMode).build())
+        session.settings.setUseTrackingProtection(settings.choice("protection","Standard")!="Off")
         val tab=GeckoTab(session,url,privateMode)
         session.navigationDelegate=object:GeckoSession.NavigationDelegate{
             override fun onLocationChange(session:GeckoSession,url:String?,perms:MutableList<GeckoSession.PermissionDelegate.ContentPermission>,hasUserGesture:Boolean){
@@ -150,43 +170,54 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)->Unit,onSettings:()->Unit,onLegacy:()->Unit,onVerifiedDownload:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit){
+fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)->Unit,onQuit:()->Unit,onSettings:()->Unit,onLegacy:()->Unit,onVerifiedDownload:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit){
     val tab=browser.current
     LaunchedEffect(tab){browser.tabs.forEach{browser.controller.setTabActive(it.session,it==tab)}}
     var dialog by remember(tab){mutableStateOf("")}
     var preview by remember(tab){mutableStateOf<MediaLinkResult?>(null)}
     var results by remember(tab,tab.url){mutableStateOf<List<MediaLinkResult>>(emptyList())}
+    var revision by remember(tab){mutableIntStateOf(0)}
     var busy by remember(tab){mutableStateOf(false)}
-    val scope=rememberCoroutineScope()
     fun find(force:Boolean=false){
-        if(busy){dialog="Media";return}
-        if(force)tab.cache.clear()
+        if(force){tab.cache.clear();revision++}
         dialog="Media"
+    }
+    val sources=if(dialog=="Media")tab.sources.values.toList() else emptyList()
+    LaunchedEffect(tab,tab.url,dialog,revision,sources){
+        if(dialog!="Media")return@LaunchedEffect
         val generation=tab.generation
-        val observed=tab.sources.values.filterNot{AdBlock.blocked(it.url,AdBlock.host(tab.url),settings)}
-            .sortedByDescending{it.duration?:0.0}.take(12)
-        val ready=observed.mapNotNull{tab.cache.get(it)}
-        results=ready.distinctBy{Triple(it.finalUrl?:it.url,it.width,it.height)}
-        if(ready.size==observed.size)return
-        busy=true
-        scope.launch{
-            try{
-                for(source in observed){
-                    if(tab.generation!=generation)break
-                    if(tab.cache.get(source)!=null)continue
-                    val result=withContext(Dispatchers.IO){MediaProbe.enrich(source)}
-                    if(tab.generation!=generation)break
-                    tab.cache.put(source,result)
-                    results=observed.mapNotNull{tab.cache.get(it)}.distinctBy{Triple(it.finalUrl?:it.url,it.width,it.height)}
-                }
-            }finally{busy=false}
+        val observed=sources.filterNot{AdBlock.blocked(it.url,AdBlock.host(tab.url),settings)}
+            .sortedWith(compareByDescending<MediaLinkResult>{it.playback}.thenByDescending{it.duration?:0.0})
+        val known=linkedMapOf<Triple<String,Int?,Int?>,MediaLinkResult>()
+        fun append(item:MediaLinkResult){
+            known.putIfAbsent(Triple(item.finalUrl?:item.url,item.width,item.height),item)
         }
+        val pending=observed.filter{source->
+            val cached=tab.cache.get(source)
+            if(cached!=null)append(cached)
+            cached==null
+        }
+        results=known.values.sortedByDescending{it.verified}
+        busy=pending.isNotEmpty()
+        try{
+            for(batch in pending.chunked(3)){
+                if(tab.generation!=generation)break
+                val checked=batch.map{source->async(Dispatchers.IO){source to MediaProbe.enrich(source)}}.awaitAll()
+                if(tab.generation!=generation)break
+                for((source,result) in checked){
+                    tab.cache.put(source,result)
+                    append(result)
+                }
+                results=known.values.sortedByDescending{it.verified}
+            }
+        }finally{busy=false}
     }
     BackHandler(tab.url.isNotBlank()){if(tab.back)tab.session.goBack()else browser.home()}
     BrowserChrome(browser,settings,dialog,{action->
         dialog=""
         when(action){
             "Settings"->onSettings()
+            "Quit"->onQuit()
             "Downloads","Files"->onPage(action)
             "Legacy browser"->onLegacy()
             "Find media"->find()
@@ -204,7 +235,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         Column(Modifier.fillMaxWidth().padding(16.dp)){
             Text("Media",style=MaterialTheme.typography.headlineSmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(if(busy)"Checking media sources…"else if(results.isEmpty())browser.bridgeStatus+". Play a video first."else "${results.count{it.verified}} verified media sources",Modifier.weight(1f))
+                Text(if(busy)"Checked ${results.size} of ${sources.size} sources"else if(results.isEmpty())browser.bridgeStatus+". Play a video first."else "${results.count{it.verified}} verified media sources",Modifier.weight(1f))
                 if(!busy)TextButton(onClick={find(true)}){Text("Rescan")}
             }
             if(!busy&&results.isNotEmpty()&&results.none{it.verified}){

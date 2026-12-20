@@ -104,7 +104,7 @@ internal class PageProbeCache {
     }
     fun put(source:MediaLinkResult,result:MediaLinkResult){
         entries[key(source)]=result
-        if(entries.size>64)entries.remove(entries.keys.first())
+
     }
     fun clear()=entries.clear()
 }

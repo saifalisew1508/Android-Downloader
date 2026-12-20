@@ -137,7 +137,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 AndroidView(factory={GeckoView(it).also{v->view=v}},modifier=Modifier.fillMaxSize(),
                     update={v->if(v.session!=tab.session){v.releaseSession();v.setSession(tab.session)}},
                     onRelease={it.releaseSession();view=null})
-                if(tab.sources.isNotEmpty())MediaHandle(tab.sources.size){open("Find media")}
+                if(tab.sources.isNotEmpty()&&settings.flag("floating",true))MediaHandle(tab.sources.size){open("Find media")}
             }
         }
     }
@@ -165,7 +165,7 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
             Text(if(privateMode)"Private browsing" else "Browse",style=MaterialTheme.typography.headlineMedium,color=ink)
         }
         Spacer(Modifier.height(36.dp))
-        if(!privateMode){
+        if(!privateMode&&settings.flag("shortcuts_visible",true)){
             (sites+"").chunked(4).forEach{line->
                 Row(Modifier.widthIn(max=540.dp).fillMaxWidth()){
                     line.forEach{url->
@@ -190,9 +190,9 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
                     repeat(4-line.size){Spacer(Modifier.weight(1f))}
                 }
             }
-        }else Text("These tabs are excluded from saved tabs and history. Downloads stay on your device.",color=ink,modifier=Modifier.widthIn(max=420.dp))
+        }else if(privateMode)Text("These tabs are excluded from saved tabs and history. Downloads stay on your device.",color=ink,modifier=Modifier.widthIn(max=420.dp))
         Spacer(Modifier.height(22.dp))
-        FilledTonalButton(onClick={open("Extensions")}){Icon(Icons.Default.Lock,null,Modifier.size(17.dp));Spacer(Modifier.width(8.dp));Text("Manage protection")}
+        if(settings.flag("protection_button",true))FilledTonalButton(onClick={open("Extensions")}){Icon(Icons.Default.Lock,null,Modifier.size(17.dp));Spacer(Modifier.width(8.dp));Text("Manage protection")}
     }
     if(dialog=="Add shortcut")AlertDialog(onDismissRequest={open("")},title={Text("Add shortcut")},text={OutlinedTextField(input,{input=it},singleLine=true,label={Text("Website URL")})},confirmButton={
         TextButton(onClick={shortcuts=(listOf(input.trim())+sites).distinct().take(16);settings.save("shortcuts",shortcuts);input="";open("")},enabled=validatedUrl(input)!=null){Text("Add")}
@@ -231,7 +231,7 @@ private fun TabGrid(browser:GeckoBrowser,close:()->Unit){
             LazyVerticalGrid(GridCells.Adaptive(144.dp),verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=18.dp)){
                 items(browser.tabs.filter{it.privateMode==privateMode&&(it.title+" "+it.url).contains(filter,true)}){item->
                     val active=item==browser.current
-                    Surface(onClick={browser.selected=browser.tabs.indexOf(item);close()},shape=RoundedCornerShape(16.dp),border=if(active)BorderStroke(3.dp,MaterialTheme.colorScheme.primary)else null,color=MaterialTheme.colorScheme.surfaceVariant){
+                    Surface(onClick={browser.selected=browser.tabs.indexOf(item);browser.persist();close()},shape=RoundedCornerShape(16.dp),border=if(active)BorderStroke(3.dp,MaterialTheme.colorScheme.primary)else null,color=MaterialTheme.colorScheme.surfaceVariant){
                         Column{
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Text(item.title.ifBlank{item.url.ifBlank{"New tab"}},Modifier.weight(1f).padding(start=10.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -326,6 +326,9 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
             }
             Column(Modifier.clip(RoundedCornerShape(26.dp)),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 entry(Icons.Default.Settings,"Settings")
+                if(settings.flag("quit_clear",false))entry(Icons.Default.Close,"Quit and clear data"){
+                    open("Quit")
+                }
             }
         }
     }

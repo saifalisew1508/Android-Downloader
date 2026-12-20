@@ -144,7 +144,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                     val likely=isVideoRequest(link)||accept.contains("video/",true)||accept.contains("audio/",true)||
                         (range&&mediaSuffix(link) !in setOf("jpg","jpeg","png","webp","gif","js","css","woff","woff2","ts","m4s","aac"))
                     if(!request.isForMainFrame&&request.method=="GET"&&likely&&validatedUrl(link)!=null)synchronized(requests){
-                        requests.remove(link);requests.add(link);if(requests.size>80)requests.remove(requests.first())
+                        requests.remove(link);requests.add(link)
                     }
                     return null
                 }
@@ -214,13 +214,13 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                 if(depth>3)return;
                 const meta=k=>doc.querySelector('meta[property="'+k+'"],meta[name="'+k+'"]')?.content||'';
                 doc.querySelectorAll('video,audio').forEach(e=>{
-                  if(e.readyState<1)return;
+                  if(e.readyState<1||e.mediaKeys)return;
                   const src=e.currentSrc;
                   if(!src||!/^https?:/i.test(src))return;
                   const r=e.getBoundingClientRect();
                   const area=Math.max(0,r.width)*Math.max(0,r.height);
                   const active=!e.paused||e.currentTime>0;
-                  if(e.tagName==='VIDEO'&&area<2500&&!active)return;
+                  
                   const poster=e.poster||'';
                   let frame='';
                   if(e.tagName==='VIDEO'&&e.readyState>=2&&e.videoWidth&&e.videoHeight){
@@ -247,7 +247,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
               if(top&&!top.thumbnail&&!top.frame&&top.ogImage&&top.duration>=60){
                 try{top.thumbnail=new URL(top.ogImage,document.baseURI).href;}catch(x){}
               }
-              return JSON.stringify(picks.slice(0,1));
+              return JSON.stringify(picks);
             })()
         """.trimIndent()){result->
             if(closed||current!=tab||(generations[tab]?:0)!=generation){onResult();return@evaluateJavascript}
@@ -265,7 +265,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                     // Never replace known dimensions with transient unknown metadata during a quality switch.
                     val old=history[link]
                     history[link]=entry.copy(duration=entry.duration?:old?.duration,height=entry.height?:old?.height,width=entry.width?:old?.width,thumbnail=entry.thumbnail?:old?.thumbnail,thumbnailFrame=entry.thumbnailFrame?:old?.thumbnailFrame)
-                    if(history.size>12)history.remove(history.keys.first())
+
                 }
             }
             onResult()
@@ -284,9 +284,9 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
             val requests=observed[tab]
             if(requests!=null)synchronized(requests){
                 requests.toList().asReversed().filterNot{AdBlock.blocked(it,AdBlock.host(active.url.orEmpty()),settings)}.sortedBy{if(mediaFormat(it) in listOf("HLS","DASH"))0 else if(isVideoRequest(it))1 else 2}
-                    .take(12).forEach{link->candidates.putIfAbsent(link,MediaLinkResult(link,mediaFormat(link),title=mediaFileTitle(link),request=request))}
+                    .forEach{link->candidates.putIfAbsent(link,MediaLinkResult(link,mediaFormat(link),title=mediaFileTitle(link),request=request))}
             }
-            onResult(candidates.values.take(24))
+            onResult(candidates.values.toList())
         }
     }
     fun close(){closed=true;views.values.forEach{(it.parent as? ViewGroup)?.removeView(it);it.destroy()};views.clear();observed.clear();playback.clear();probes.clear();generations.clear()}
@@ -328,13 +328,12 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
                         }
                     }.map{it.await()}
                 }
-                // When a player source is known, do not substitute an unrelated background clip.
-                val players=raw.filter{it.playback}
-                val longest=players.mapNotNull{it.duration}.maxOrNull()?:0.0
-                // Keep the long-form player and its qualities ahead of short secondary clips.
-                val sources=players.filter{longest<120||it.duration==null||it.duration>=minOf(60.0,longest*0.2)}.take(12)
-                val checked=if(sources.isNotEmpty())verify(sources)
-                    else verify(raw.filterNot{it.playback}.take(10)).filter{it.verified}
+                val checked=mutableListOf<MediaLinkResult>()
+                for(group in raw.chunked(3)){
+                    if(token!=browser.pageToken()||dialog!="Media")break
+                    checked+=verify(group).filter{it.verified||it.playback}
+                    if(token==browser.pageToken())candidates=checked.toList()
+                }
                 if(token==browser.pageToken()){
                     candidates=checked.distinctBy{Triple(it.finalUrl?:it.url,it.width,it.height)}
                         .sortedWith(compareByDescending<MediaLinkResult>{it.playback}
@@ -423,7 +422,7 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
             dismissButton={TextButton(onClick={browser.detectedDownload=""}){Text("Cancel")}})
     }
     if(dialog.isNotEmpty()) {
-        ModalBottomSheet(onDismissRequest={dialog=""},containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.onSurface) {
+        ModalBottomSheet(onDismissRequest={dialog=""},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.onSurface) {
             Column(Modifier.fillMaxWidth().heightIn(max=620.dp).padding(horizontal=14.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(dialog,style=MaterialTheme.typography.headlineSmall)
                 when(dialog) {
@@ -512,7 +511,7 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                     }
                 }
             }
-            Text(enriched.url,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(enriched.url.substringBefore("?").substringBefore("#"),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(enriched.verified && !enriched.isProtected && enriched.mime?.startsWith("text/html")!=true && enriched.kind in listOf("Video","Audio","HLS","DASH")) {
                 OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null)enriched.copy(url=quality.url) else enriched.copy(url=enriched.transferUrl()))},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
             }

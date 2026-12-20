@@ -19,8 +19,10 @@ import kotlinx.coroutines.delay
 
 class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("downloader_settings",Context.MODE_PRIVATE)
-    private fun flag(key:String,default:Boolean)=prefs.getBoolean(key,default)
-    private fun setFlag(key:String,value:Boolean){prefs.edit().putBoolean(key,value).apply()}
+    fun flag(key:String,default:Boolean)=prefs.getBoolean(key,default)
+    fun setFlag(key:String,value:Boolean){prefs.edit().putBoolean(key,value).apply()}
+    fun choice(key:String,default:String)=values(key).firstOrNull()?:default
+    fun choose(key:String,value:String)=save(key,listOf(value))
     var geckoEnabled:Boolean
         get()=flag("gecko_enabled",true)
         set(v)=setFlag("gecko_enabled",v)
@@ -90,7 +92,7 @@ class AppSettings(context: Context) {
 }
 
 @Composable
-fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, onClearSites:()->Unit={}, onRestoreTabs:()->Unit={}, onBrowserEngine:(Boolean)->Unit={}, onClearCookies:()->Unit={}, onCookieChange:()->Unit={}) {
+fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(String)->Unit, onClearSites:()->Unit={}, onRestoreTabs:()->Unit={}, onBrowserEngine:(Boolean)->Unit={}, onClearCookies:()->Unit={}, onCookieChange:()->Unit={}) {
     var locationDialog by remember { mutableStateOf<String?>(null) }
     var maxDialog by remember { mutableStateOf(false) }
     var locationVersion by remember { mutableIntStateOf(0) }
@@ -108,7 +110,8 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
     val clipboard=LocalClipboardManager.current
     var dns by remember { mutableStateOf(settings.dnsHostname) }
     var dnsStatus by remember { mutableStateOf("Checking system DNS…") }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(section) {
+        if(section!="Network")return@LaunchedEffect
         while(true){
             dnsStatus=runCatching {
                 val cm=context.getSystemService(android.net.ConnectivityManager::class.java)
@@ -119,20 +122,18 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
             delay(2000)
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        GlassPanel(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        when(section){
+            "Customize"->{
                 Text("Appearance",style=MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     listOf("System","Light","Dark").forEach { FilterChip(theme==it,{onTheme(it)},{Text(it)}) }
                 }
-                Text("Frosted glass",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            "Browser engine"->{
                 StoredToggle("Gecko browser","Firefox engine with signed WebExtensions and secure DNS; turn off for legacy WebView",settings.geckoEnabled){settings.geckoEnabled=it;onBrowserEngine(it)}
             }
-        }
-        GlassPanel(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("Downloads",style=MaterialTheme.typography.titleLarge)
+            "Download Settings"->{
                 PreferenceRow("Wi-Fi only","Use Wi-Fi for new downloads",wifi,{wifi=it;settings.wifiOnly=it})
                 HorizontalDivider()
                 Text("Download location",style=MaterialTheme.typography.titleMedium)
@@ -149,14 +150,8 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
                 StoredToggle("Play sound on completion","While the app is running; follows device sound settings",settings.completionSound){settings.completionSound=it}
                 StoredToggle("Vibrate on completion","While the app is running",settings.completionVibration){settings.completionVibration=it}
             }
-        }
-        GlassPanel(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("Browser privacy",style=MaterialTheme.typography.titleLarge)
-                if(settings.geckoEnabled)Text("Use Menu → Extensions to block ads on websites. Menu → More → Secure DNS sets browser DNS. The lists below filter detected media and legacy WebView requests.",style=MaterialTheme.typography.bodySmall)
+            "Ad blocking"->{
                 PreferenceRow(if(settings.geckoEnabled)"Filter ad media" else "Block website ads","Exclude known advertising networks",adBlock,{adBlock=it;settings.adBlock=it})
-                StoredToggle("Restore last opened tabs","Restore web addresses on startup",settings.restoreTabs){settings.restoreTabs=it;onRestoreTabs()}
-                StoredToggle("Allow browser to open other apps","Only user-tapped supported external links",settings.externalApps){settings.externalApps=it}
                 if(adBlock) {
                 if(!settings.geckoEnabled)PreferenceRow("Hide ad elements","Apply supported EasyList cosmetic rules",cosmeticAds,{cosmeticAds=it;settings.cosmeticAds=it})
                 Text("Filter lists",style=MaterialTheme.typography.titleMedium)
@@ -192,6 +187,8 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
                 custom.forEach{h->Row(verticalAlignment=Alignment.CenterVertically){Text(h,Modifier.weight(1f));TextButton(onClick={custom=custom-h;settings.save("ad_custom",custom)}){Text("Remove")}}}
                 HorizontalDivider()
                 }
+            }
+            "Delete browsing data"->{
                 PreferenceRow("Do not save browsing history","Stops recording visited addresses",!history,{history=!it;settings.historyEnabled=!it;if(it)settings.save("history",emptyList())})
                 StoredToggle("Do not save search history","Stops recording search queries",!settings.searchHistory){settings.searchHistory=!it}
                 TextButton(onClick={settings.save("searches",emptyList());notice="Search history cleared"}){Text("Clear search history")}
@@ -199,7 +196,8 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
                 TextButton(onClick={settings.save("history",emptyList());notice="Browsing history cleared"}) {Text("Clear browsing history")}
                 TextButton(onClick={CookieManager.getInstance().removeAllCookies { notice="Cookies cleared" };CookieManager.getInstance().flush();onClearCookies()}) {Text("Clear cookies")}
                 TextButton(onClick={onClearSites();notice="Site data, cache and open tabs cleared"}){Text("Clear all sites")}
-                HorizontalDivider()
+            }
+            "Network"->{
                 Text("Private DNS",style=MaterialTheme.typography.titleMedium)
                 Text(dnsStatus,style=MaterialTheme.typography.bodySmall)
                 Text("Choose a DNS-over-TLS hostname. Android applies it device-wide; this app cannot change the system setting directly.",style=MaterialTheme.typography.bodySmall)
@@ -224,25 +222,19 @@ fun SettingsPanel(settings: AppSettings, theme:String, onTheme:(String)->Unit, o
                 val vpn=runCatching{connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true}.getOrDefault(false)
                 Text(if(vpn)"System VPN active" else "System VPN not detected",style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS))}.onFailure{notice="VPN settings unavailable"}}){Text("Open Android VPN settings")}
-                if(notice.isNotEmpty()) Text(notice,style=MaterialTheme.typography.bodySmall)
             }
-        }
-        GlassPanel(Modifier.fillMaxWidth()){
-            Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text("Auto convert to MP4",style=MaterialTheme.typography.titleLarge)
+            "Auto convert to MP4"->{
                 Text("Convert completed local files while the app is open. Originals are preserved. Codec support varies by device.",style=MaterialTheme.typography.bodySmall)
                 listOf("M3U8 (HLS)" to "m3u8","MPD (DASH)" to "mpd","WEBM" to "webm","MKV" to "mkv","MOV" to "mov","OGG" to "ogg","FLV" to "flv","AVI" to "avi","ASF" to "asf","3GP" to "3gp","WMV" to "wmv").forEach{(label,format)->
                     if(format=="mpd")Text("MPD (DASH) — stream export not supported yet",style=MaterialTheme.typography.bodyMedium)
                     else StoredToggle(label,"",settings.autoConvert(format)){settings.setAutoConvert(format,it)}
                 }
             }
-        }
-        GlassPanel(Modifier.fillMaxWidth()){
-            Column(Modifier.padding(18.dp)){
-                Text("Other",style=MaterialTheme.typography.titleLarge)
+            "Feedback"->{
                 TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/saifalisew1508/Android-Downloader/issues/new")))}}){Text("Feedback")}
             }
         }
+        if(notice.isNotEmpty())Text(notice)
     }
     locationDialog?.let{kind->
         var selected by remember(kind,locationVersion){mutableStateOf(settings.location(kind))}

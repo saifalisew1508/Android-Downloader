@@ -105,17 +105,17 @@ class MainActivity : ComponentActivity() {
                 outline=Color(0xFF687589),outlineVariant=Color(0xFF3C4654),
                 surfaceContainer=Color(0xFF25232A),surfaceContainerHigh=Color(0xFF302F35))
                 else lightColorScheme(
-                background=Color(0xFFE9EDF1),onBackground=Color(0xFF26303D),
-                surface=Color(0xFFFCFBF7),onSurface=Color(0xFF26303D),
+                background=Color(0xFFF7F7FC),onBackground=Color(0xFF1D1933),
+                surface=Color(0xFFFFFFFF),onSurface=Color(0xFF1D1933),
                 surfaceVariant=Color(0xFFE1E7ED),onSurfaceVariant=Color(0xFF566476),
-                primary=Color(0xFF45678F),onPrimary=Color.White,
-                primaryContainer=Color(0xFFD9E4F0),onPrimaryContainer=Color(0xFF26303D),
-                secondaryContainer=Color(0xFFDCE5EE),onSecondaryContainer=Color(0xFF26303D),
+                primary=Color(0xFF5735B7),onPrimary=Color.White,
+                primaryContainer=Color(0xFFD9E4F0),onPrimaryContainer=Color(0xFF1D1933),
+                secondaryContainer=Color(0xFFDCE5EE),onSecondaryContainer=Color(0xFF1D1933),
                 outline=Color(0xFF738194),outlineVariant=Color(0xFFC8D0D8),
-                surfaceContainer=Color(0xFFF3F5F7),surfaceContainerHigh=Color(0xFFE9EDF1))) {
+                surfaceContainer=Color(0xFFF3F5F7),surfaceContainerHigh=Color(0xFFF7F7FC))) {
                 GlassScene(dark) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                        if(page!="Browser") Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),
+                        if(page=="Downloads"||page=="Files") Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),
                             verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
                             TextButton(onClick={page="Browser"}){Text("Browser")}
                             Text(page,color=MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.headlineSmall)
@@ -124,16 +124,17 @@ class MainActivity : ComponentActivity() {
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when(page) {
-                                "Browser" -> if(geckoEnabled)GeckoBrowserPanel(gecko.value,settings,onPage={page=it},onSettings={page="Settings"},onLegacy={settings.geckoEnabled=false;geckoEnabled=false},onVerifiedDownload={media->queue(media.transferUrl(),direct=media)},onStream={link,title,request->queue(link,title,request)})else BrowserPanel(browser,onDownloads={page="Downloads"},onDownload={queue(it)},onStream={link,title,request->queue(link,title,request)},onSettings={page="Settings"},onVerifiedDownload={media->queue(media.transferUrl(),direct=media)})
+                                "Browser" -> if(geckoEnabled)GeckoBrowserPanel(gecko.value,settings,onPage={page=it},onQuit={browser.clearSites();gecko.value.clearSites();finishAndRemoveTask()},onSettings={page="Settings"},onLegacy={settings.geckoEnabled=false;geckoEnabled=false},onVerifiedDownload={media->queue(media.transferUrl(),direct=media)},onStream={link,title,request->queue(link,title,request)})else BrowserPanel(browser,onDownloads={page="Downloads"},onDownload={queue(it)},onStream={link,title,request->queue(link,title,request)},onSettings={page="Settings"},onVerifiedDownload={media->queue(media.transferUrl(),direct=media)})
                                 "Downloads" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,pendingDownload,{pendingDownload=""},false)}
                                 "Files" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,"",{},true)}
-                                else -> Box(Modifier.padding(horizontal=12.dp)){SettingsPanel(settings,theme,onTheme={theme=it;settings.theme=it},onClearSites={browser.clearSites();if(gecko.isInitialized())gecko.value.clearSites()},onRestoreTabs={browser.persistTabs();if(gecko.isInitialized())gecko.value.persist()},onBrowserEngine={geckoEnabled=it},onClearCookies={if(gecko.isInitialized())gecko.value.clearCookies()},onCookieChange={if(gecko.isInitialized())gecko.value.applyCookies()})}
+                                else -> BrowserPreferences(settings,theme,gecko.value,{page="Browser"}, {browser.clearSites();gecko.value.clearSites()}){section->
+                                    SettingsPanel(section,settings,theme,onTheme={theme=it;settings.theme=it},onClearSites={browser.clearSites();if(gecko.isInitialized())gecko.value.clearSites()},onRestoreTabs={browser.persistTabs();if(gecko.isInitialized())gecko.value.persist()},onBrowserEngine={geckoEnabled=it},onClearCookies={if(gecko.isInitialized())gecko.value.clearCookies()},onCookieChange={if(gecko.isInitialized())gecko.value.applyCookies()})}
                             }
                         }
                     }
                 }
             }
-            BackHandler(page!="Browser") { page="Browser" }
+            BackHandler(page=="Downloads"||page=="Files") { page="Browser" }
         }
     }
 

@@ -1,5 +1,5 @@
 (() => {
-  let last = "";
+  const sent = new Map();
   const frames = new WeakMap();
   function absolute(src) {
     if (!src) return "";
@@ -28,26 +28,47 @@
     const media = [];
     const title = document.querySelector('meta[property="og:title"]')?.content || document.title || "";
     const poster = absolute(document.querySelector('meta[property="og:image"],meta[name="twitter:image"]')?.content);
-    const players = [...document.querySelectorAll("video,audio")].filter(v =>
-      !v.mediaKeys && v.readyState >= 1 && !v.closest("[data-ad-slot], [data-ad-client], .video-ad, .ad-container, ins.adsbygoogle"));
-    players.sort((a,b) => Number(a.paused)-Number(b.paused) ||
-      b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight);
-    for (const v of players.slice(0, 6)) {
-      const item = {title:title.slice(0,160), poster:absolute(v.poster || v.dataset.poster) || poster,
-        frame:frame(v), duration:Number.isFinite(v.duration)?v.duration:null,
-        width:v.videoWidth, height:v.videoHeight, agent:navigator.userAgent};
-      if (/^https?:\/\//i.test(v.currentSrc)) media.push({...item,url:v.currentSrc});
-      else if (v.currentSrc.startsWith("blob:") && !v.paused) {
-        const manifest = performance.getEntriesByType("resource")
-          .filter(r=>/\.(m3u8|mpd)(?:\?|$)/i.test(r.name)).pop();
-        if (manifest) media.push({...item,url:manifest.name});
+    const players = [...document.querySelectorAll("video,audio")];
+    const excluded = new Set();
+    const byUrl = new Map();
+    function add(src, details = {}) {
+      const url = absolute(src);
+      if (!url || excluded.has(url)) return;
+      if (!byUrl.has(url) || details.playback)
+        byUrl.set(url,{url,agent:navigator.userAgent,...details});
+    }
+    for (const v of players) {
+      const children = [...(v.querySelectorAll?.("source[src]") || [])];
+      if (v.mediaKeys || v.closest("[data-ad-slot],[data-ad-client],.video-ad,.ad-container,ins.adsbygoogle")) {
+        for (const src of [v.currentSrc,v.src,...children.map(e=>e.src)]) excluded.add(absolute(src));
+        continue;
+      }
+      const info = {title:(v.title || title).slice(0,160), poster:absolute(v.poster || v.dataset.poster) || poster};
+      if (v.readyState >= 1) add(v.currentSrc,{...info,playback:true,frame:frame(v),
+        duration:Number.isFinite(v.duration)?v.duration:null,width:v.videoWidth,height:v.videoHeight});
+      add(v.src,info);
+      for (const source of children) add(source.src,info);
+    }
+    if (!players.some(v=>v.mediaKeys)) {
+      for (const r of performance.getEntriesByType("resource")) {
+        if (/\.(mp4|webm|mov|mkv|m4v|mp3|m4a|ogg|opus|flv|avi|wmv|3gp|m3u8|mpd)\/?(?:[?#]|$)/i.test(r.name)
+            && !/(?:^|\/)(?:init|chunk|segment|frag)[-_]?\d*\.mp4(?:[?#]|$)/i.test(r.name))
+          add(r.name);
       }
     }
-    const payload = {media};
-    const json = JSON.stringify(payload);
-    if (json !== last) {
-      last = json;
-      browser.runtime.sendNativeMessage("downloader",payload).catch(()=>{last=""});
+    for (const [url,item] of byUrl) {
+      if (excluded.has(url)) continue;
+      const json = JSON.stringify(item);
+      if (sent.get(url) === json) continue;
+      sent.set(url,json);
+      media.push(item);
+    }
+    // Chunk native messages without discarding any additional candidates.
+    for (let i=0; i<media.length; i+=8) {
+      const batch=media.slice(i,i+8);
+      browser.runtime.sendNativeMessage("downloader",{media:batch}).catch(()=>{
+        for (const item of batch) sent.delete(item.url);
+      });
     }
   }
   setInterval(scan,2500);
