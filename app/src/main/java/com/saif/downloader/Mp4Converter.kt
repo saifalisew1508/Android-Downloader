@@ -37,7 +37,7 @@ private suspend fun publishMp4(context:Context,file:File):Uri=withContext(Dispat
     val output=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
         put(MediaStore.MediaColumns.DISPLAY_NAME,"converted-"+System.currentTimeMillis()+".mp4")
         put(MediaStore.MediaColumns.MIME_TYPE,"video/mp4")
-        put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Android Downloader")
+        put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Velox")
         put(MediaStore.MediaColumns.IS_PENDING,1)
     })?:error("Could not create output file")
     try{
@@ -81,7 +81,7 @@ fun Mp4Converter(initial:Uri?,onDismiss:()->Unit){
                 override fun onCompleted(composition:Composition,exportResult:ExportResult){
                     transformer=null;publishing=true;status="Saving converted video…"
                     scope.launch{
-                        try{output=publishMp4(context,file);status="Saved in Downloads / Android Downloader"}
+                        try{output=publishMp4(context,file);status="Saved in Downloads / Velox"}
                         catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;status=e.message?:"Could not save MP4"}
                         finally{clean()}
                     }

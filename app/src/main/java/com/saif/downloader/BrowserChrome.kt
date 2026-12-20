@@ -1,5 +1,8 @@
 package com.saif.downloader
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.focus.*
 import android.content.Intent
 import android.net.Uri
 import android.speech.RecognizerIntent
@@ -69,8 +72,49 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         TabGrid(browser,settings.flag("previews",true)){open("")}
         return
     }
-    Column(Modifier.fillMaxSize().background(backdrop)){
-        Row(Modifier.fillMaxWidth().padding(horizontal=9.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+    var editing by remember(tab){mutableStateOf(false)}
+    val requester=remember{androidx.compose.ui.focus.FocusRequester()}
+    val keyboard=LocalSoftwareKeyboardController.current
+    val bottom=settings.choice("locationBar","Top")=="Bottom"
+    val hidden=!home&&!editing&&tab.hideToolbar&&settings.flag("hideBar",false)
+    val shortcut=settings.choice("actionBar","New tab")
+    val group=browser.tabs.filter{it.privateMode==tab.privateMode}
+    fun select(target:GeckoTab){focus.clearFocus();browser.selected=browser.tabs.indexOf(target);browser.persist()}
+    fun share(){context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,tab.url),"Share"))}
+    LaunchedEffect(browser.focusAddress,dialog){
+        if(browser.focusAddress&&dialog.isEmpty()){tab.hideToolbar=false;withFrameNanos{};requester.requestFocus();keyboard?.show();browser.focusAddress=false}
+    }
+    BackHandler(editing){focus.clearFocus();address=tab.url}
+    if(!home&&dialog.isEmpty()&&settings.flag("shake",false))ShakeSummary{open("Summary")}
+    if(dialog=="Summary")AlertDialog(onDismissRequest={open("")},title={Text("Page highlights")},text={
+        Text(tab.highlights.ifBlank{"No article text found on this page."},Modifier.verticalScroll(rememberScrollState()))
+    },confirmButton={TextButton(onClick={open("")}){Text("Close")}})
+    if(dialog=="Translate page")AlertDialog(onDismissRequest={open("")},title={Text("Translate page")},text={
+        Text("Send this page address to Google Translate? Only use this for public pages.")
+    },confirmButton={TextButton(onClick={
+        val language=settings.choice("language","System").let{if(it=="System")java.util.Locale.getDefault().language else it}
+        open("");browser.newTab("https://translate.google.com/translate?sl=auto&tl="+Uri.encode(language)+"&u="+Uri.encode(tab.url),tab.privateMode)
+    }){Text("Translate")}},dismissButton={TextButton(onClick={open("")}){Text("Cancel")}})
+    @Composable fun bar(){
+        if(hidden)return
+        val swipe=Modifier.pointerInput(tab,group,editing){
+            awaitEachGesture {
+                val start=awaitFirstDown(requireUnconsumed=false)
+                var end=start.position
+                do{
+                    val event=awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val point=event.changes.firstOrNull{it.id==start.id}?:break
+                    end=point.position
+                }while(point.pressed)
+                val delta=end-start.position
+                if(!editing&&kotlin.math.abs(delta.x)>64.dp.toPx()&&kotlin.math.abs(delta.x)>kotlin.math.abs(delta.y)&&settings.flag("swipe",true)){
+                    val index=group.indexOf(tab)+if(delta.x<0)1 else -1
+                    group.getOrNull(index)?.let{select(it)}
+                }else if(kotlin.math.abs(delta.y)>50.dp.toPx()&&settings.flag("vertical",true)){focus.clearFocus();open("Tabs")}
+            }
+        }
+
+        Row(Modifier.fillMaxWidth().then(swipe).padding(horizontal=9.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
             Box(Modifier.weight(1f).lens(28,colors.surface,.78f)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Box{
@@ -80,21 +124,22 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                         }
                         DropdownMenu(expanded,{expanded=false}){
                             Text("This time search in",Modifier.padding(16.dp))
-                            (searchEngines.keys+listOf("Bookmarks","Tabs","History","Search settings")).forEach{name->
+                            (searchEngines.keys.filter{it==settings.choice("engine","Google")||settings.flag("show_"+it,true)}+listOf("Bookmarks","Tabs","History","Search settings")).forEach{name->
                                 DropdownMenuItem(text={Text(name)},onClick={
                                     expanded=false
-                                    if(name in searchEngines){engine=name;address=""}else open(name)
+                                    if(name in searchEngines){engine=name;address="";requester.requestFocus();keyboard?.show()}else open(name)
                                 })
                             }
                         }
                     }
-                    BasicTextField(address,{address=it},modifier=Modifier.weight(1f),singleLine=true,
+                    BasicTextField(address,{address=it},modifier=Modifier.weight(1f).focusRequester(requester).onFocusChanged{editing=it.isFocused},singleLine=true,
                         textStyle=MaterialTheme.typography.bodyLarge.copy(color=colors.onSurface),
                         cursorBrush=SolidColor(colors.primary),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),
                         keyboardActions=KeyboardActions(onGo={go(address)}),
                         decorationBox={inner->Box{if(address.isEmpty())Text(if(engine=="Google")"Search" else engine,color=colors.onSurfaceVariant,maxLines=1);inner()}})
+                    if(engine=="Google"&&settings.flag("lens",false)&&home&&address.isEmpty())IconButton(onClick={go("https://lens.google.com/")}){Icon(Icons.Default.Search,"Google Lens")}
                     if(address.isNotBlank()&&address!=tab.url)TextButton(onClick={go(address)},contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)){Text("Go")}
-                    else if(home)IconButton(onClick={
+                    else if(home&&settings.flag("voice",true))IconButton(onClick={
                         runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))}
                             .onFailure{android.widget.Toast.makeText(context,"Voice search unavailable",0).show()}
                     }){
@@ -109,7 +154,25 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 }
             }
             val tint=if(tab.privateMode)Color.White else colors.onBackground
-            if(!home)IconButton(onClick={browser.newTab(privateMode=tab.privateMode)}){Icon(Icons.Default.Add,"New tab",tint=tint)}
+            if(!home&&shortcut!="None")IconButton(onClick={
+                when(shortcut){
+                    "Share"->share()
+                    "Add bookmark"->{settings.save("bookmarks",listOf(tab.url)+settings.values("bookmarks"));android.widget.Toast.makeText(context,"Bookmarked",0).show()}
+                    "Translate"->open("Translate page")
+                    "Homepage"->browser.home()
+                    "Back"->if(tab.back)tab.session.goBack()else browser.home()
+                    "Summarize page"->open("Summary")
+                    else->browser.newTab(privateMode=tab.privateMode)
+                }
+            }){Icon(when(shortcut){
+                "Share"->Icons.Default.Share
+                "Add bookmark"->Icons.Default.Star
+                "Translate"->Icons.Default.Edit
+                "Homepage"->Icons.Default.Home
+                "Back"->Icons.Default.ArrowBack
+                "Summarize page"->Icons.Default.List
+                else->Icons.Default.Add
+            },shortcut,tint=tint)}
             IconButton(onClick={
                 val page=tab.url
                 if(!home&&!tab.privateMode&&settings.flag("previews",true))view?.capturePixels()?.accept({image->
@@ -121,6 +184,19 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             }
             IconButton(onClick={open("Menu")}){Icon(Icons.Default.MoreVert,"Browser menu",tint=tint)}
         }
+    }
+    @Composable fun results(){
+        if(editing&&dialog.isEmpty())Suggestions(browser,settings,engine,address.takeUnless{it==tab.url}.orEmpty(),{go(it)},{focus.clearFocus()})
+    }
+    Column(Modifier.fillMaxSize().background(backdrop)){
+        if(!hidden&&settings.flag("tabBar",false)){
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
+                group.forEach{item->
+                    FilterChip(item===tab,{select(item)},{Text(item.title.ifBlank{item.url}.ifBlank{"New tab"},Modifier.widthIn(max=130.dp),maxLines=1,overflow=TextOverflow.Ellipsis)},Modifier.padding(horizontal=3.dp))
+                }
+            }
+        }
+        if(!bottom){bar();results()}
         if(dialog=="Find in page"){
             var query by remember{mutableStateOf("")}
             DisposableEffect(tab){onDispose{tab.session.finder.clear()}}
@@ -131,13 +207,47 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             }
             BackHandler{open("")}
         }
-        Box(Modifier.fillMaxSize()){
+        Box(Modifier.weight(1f).fillMaxWidth()){
             if(home)StartPage(browser,settings,dialog,open)
             else{
-                AndroidView(factory={GeckoView(it).also{v->view=v}},modifier=Modifier.fillMaxSize(),
-                    update={v->if(v.session!=tab.session){v.releaseSession();v.setSession(tab.session)}},
+                val domain=Uri.parse(tab.url).host.orEmpty().lowercase()
+                val fill=settings.flag("autofill",true)&&(!tab.privateMode||settings.flag("privateFill",false))&&domain.isNotBlank()&&
+                    settings.values("excludedFill").none{domain==it||domain.endsWith("."+it)}
+                val touch=Modifier.pointerInput(tab){
+                    awaitEachGesture {
+                        val start=awaitFirstDown(false)
+                        val atTop=tab.scrolled<=0
+                        var last=start.position
+                        var single=true
+                        do{
+                            val event=awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            if(event.changes.size>1)single=false
+                            val point=event.changes.firstOrNull{it.id==start.id}?:break
+                            last=point.position
+                        }while(point.pressed)
+                        val delta=last-start.position
+                        if(single&&atTop&&tab.scrolled<=0&&delta.y>105.dp.toPx()&&kotlin.math.abs(delta.x)<55.dp.toPx()&&settings.flag("pull",false))browser.reload()
+                        if(delta.y>20.dp.toPx())tab.hideToolbar=false
+                    }
+                }
+                AndroidView(factory={GeckoView(it).also{v->view=v}},modifier=Modifier.fillMaxSize().then(touch),
+                    update={v->
+                        if(v.session!=tab.session){v.releaseSession();v.setAutofillEnabled(fill);v.setSession(tab.session)}
+                        if(v.getAutofillEnabled()!=fill)v.setAutofillEnabled(fill)
+                        v.importantForAutofill=if(fill)android.view.View.IMPORTANT_FOR_AUTOFILL_YES else android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                    },
                     onRelease={it.releaseSession();view=null})
                 if(tab.sources.isNotEmpty()&&settings.flag("floating",true))MediaHandle(tab.sources.size){open("Find media")}
+            }
+        }
+        if(bottom){results();bar()}
+        if(!hidden&&!editing&&settings.choice("layoutBar","Simple")=="Expanded"){
+            Row(Modifier.fillMaxWidth().background(colors.surface),horizontalArrangement=Arrangement.SpaceEvenly){
+                IconButton(onClick={tab.session.goBack()},enabled=tab.back){Icon(Icons.Default.ArrowBack,"Back")}
+                IconButton(onClick={tab.session.goForward()},enabled=tab.forward){Icon(Icons.Default.ArrowForward,"Forward")}
+                IconButton(onClick={browser.home()}){Icon(Icons.Default.Home,"Home")}
+                IconButton(onClick={browser.reload()},enabled=!home){Icon(Icons.Default.Refresh,"Reload")}
+                IconButton(onClick={open("Downloads")}){Icon(Icons.Default.KeyboardArrowDown,"Downloads")}
             }
         }
     }
@@ -161,8 +271,8 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
         }
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-            Icon(if(privateMode)Icons.Default.Lock else Icons.Default.Search,null,Modifier.size(38.dp),tint=Color(0xff42aeef))
-            Text(if(privateMode)"Private browsing" else "Browse",style=MaterialTheme.typography.headlineMedium,color=ink)
+            if(privateMode)Icon(Icons.Default.Lock,null) else coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)))
+            Text(if(privateMode)"Private browsing" else "Velox",style=MaterialTheme.typography.headlineMedium,color=ink)
         }
         Spacer(Modifier.height(36.dp))
         if(!privateMode&&settings.flag("shortcuts_visible",true)){
@@ -321,12 +431,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
                 action(Icons.Default.DateRange,"History"){open("History")}
                 action(Icons.Default.Star,"Bookmarks"){open("Bookmarks")}
                 action(Icons.Default.KeyboardArrowDown,"Downloads"){open("Downloads")}
-                action(Icons.Default.Lock,"Passwords"){
-                    open("")
-                    runCatching{context.startActivity(Intent("android.settings.CREDENTIAL_PROVIDER"))}.onFailure{
-                        context.startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))
-                    }
-                }
+                action(Icons.Default.Lock,"Passwords"){open("Passwords")}
             }
             Column(Modifier.lens(26,colors.surface,.83f),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 entry(Icons.Default.Settings,"Settings")

@@ -5,12 +5,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <application android:label="Android Downloader" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="true" android:icon="@drawable/ic_download">
-        <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />
-        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/download_paths"/>
-        </provider>
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+    <application android:label="Velox" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="true" android:icon="@drawable/velox">
+        <receiver android:name=".VeloxWidget" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -21,5 +17,25 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
+        <activity-alias android:name=".VeloxDefault" android:targetActivity=".MainActivity" android:enabled="true" android:exported="true" android:icon="@drawable/velox">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/velox_search"/>
+        </receiver>
+        <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/download_paths"/>
+        </provider>
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+        </activity-alias>
+        <activity-alias android:name=".VeloxIce" android:targetActivity=".MainActivity" android:enabled="false" android:exported="true" android:icon="@drawable/velox_ice">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/velox_search"/>
+        </receiver>
+        <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/download_paths"/>
+        </provider>
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+        </activity-alias>
     </application>
 </manifest>

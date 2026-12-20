@@ -62,7 +62,7 @@ class DownloadEngine(private val context: Context) {
         when(location){
             "In-app"->request.setDestinationInExternalFilesDir(context,directory,filename)
             "Media library"->request.setDestinationInExternalPublicDir(directory,filename)
-            else->request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,"Android Downloader/"+filename)
+            else->request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,"Velox/"+filename)
         }
         contextHeaders.headers().forEach{(name,value)->request.addRequestHeader(name,value)}
         if(mime?.startsWith("video/")==true||mime?.startsWith("audio/")==true||mime?.startsWith("image/")==true)request.setMimeType(mime)

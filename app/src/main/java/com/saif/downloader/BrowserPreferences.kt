@@ -16,12 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 private val groups=linkedMapOf(
     "General" to listOf("Search","Tabs","Homepage","Customize","Passwords","Autofill","Accessibility","Language","Translations"),
     "Privacy and security" to listOf("Private browsing","HTTPS-Only Mode","DNS over HTTPS","Enhanced Tracking Protection","Site settings","Delete browsing data","Delete browsing data on quit","Notifications","Data collection"),
     "Advanced" to listOf("Extensions","Ad blocking","Open links in apps","Download Settings","Auto convert to MP4","Network","Browser engine","Browser Labs","Remote debugging via USB","Local Network Access / Nearby Devices"),
-    "About" to listOf("Feedback","About Android Downloader")
+    "About" to listOf("Feedback","About Velox")
 )
 
 @Composable
@@ -35,7 +36,8 @@ private fun Option(label:String,detail:String="",click:()->Unit){
 @Composable
 internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoBrowser,exit:()->Unit,clear:()->Unit,legacy:@Composable (String)->Unit){
     val context=LocalContext.current
-    var section by rememberSaveable{mutableStateOf("")}
+    var section by rememberSaveable{mutableStateOf(browser.startSection)}
+    LaunchedEffect(Unit){browser.startSection=""}
     var searching by rememberSaveable{mutableStateOf(false)}
     var query by rememberSaveable{mutableStateOf("")}
     var sheet by remember{mutableStateOf("")}
@@ -133,8 +135,6 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                                     "Extensions","DNS over HTTPS"->sheet=name
                                     "Notifications"->launch(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                     "Local Network Access / Nearby Devices"->launch(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)
-                                    "Passwords"->launch("android.settings.CREDENTIAL_PROVIDER")
-                                    "Autofill"->launch("android.settings.AUTOFILL_SETTINGS")
                                     else->section=name
                                 }
                             }
@@ -157,14 +157,79 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         options("parallel",listOf("1","2","3","4"),"3")
                         toggle("Show tab previews","previews",true)
                     }
-                    "Search"->options("engine",searchEngines.keys.toList())
+                    "Search"->{
+                        var engine by remember{mutableStateOf(settings.choice("engine","Google"))}
+                        Text("Default search engine",Modifier.padding(18.dp),style=MaterialTheme.typography.titleMedium)
+                        searchEngines.keys.forEach{name->
+                            Row(Modifier.fillMaxWidth().clickable{engine=name;settings.choose("engine",name)}.padding(16.dp)){
+                                RadioButton(engine==name,null)
+                                Text(name,Modifier.padding(start=16.dp))
+                            }
+                        }
+                        HorizontalDivider()
+                        Text("Alternative engines in the search menu",Modifier.padding(18.dp))
+                        searchEngines.keys.filter{it!=engine}.forEach{key(it){toggle(it,"show_"+it,true)}}
+                        toggle("Google Lens shortcut when using Google","lens",false)
+                        Option("Add search widget to Home screen","Opens Velox with the keyboard ready"){
+                            val manager=android.appwidget.AppWidgetManager.getInstance(context)
+                            if(!manager.isRequestPinAppWidgetSupported||!manager.requestPinAppWidget(android.content.ComponentName(context,VeloxWidget::class.java),null,null))
+                                android.widget.Toast.makeText(context,"Add Velox from your launcher’s Widgets menu",1).show()
+                        }
+                        HorizontalDivider()
+                        Text("Online suggestions",Modifier.padding(18.dp),style=MaterialTheme.typography.titleMedium)
+                        Text("Send typed search words to Google, Bing, Wikipedia or DuckDuckGo when selected. Perplexity uses local results only.",Modifier.padding(horizontal=18.dp))
+                        toggle("Show search suggestions","online")
+                        toggle("Allow online suggestions in private tabs","onlinePrivate")
+                        toggle("Show Google trending searches on empty input","trends")
+                        HorizontalDivider()
+                        Text("Address bar",Modifier.padding(18.dp),style=MaterialTheme.typography.titleMedium)
+                        toggle("Show recent searches","recent",true)
+                        toggle("Search browsing history","suggestHistory",true)
+                        toggle("Search bookmarks","suggestBookmarks",true)
+                        toggle("Search open tabs","suggestTabs",true)
+                        toggle("Show clipboard links","clipboard")
+                        toggle("Voice search","voice",true)
+                        toggle("Autocomplete URLs","complete",true)
+                    }
+                    "Accessibility"->{
+                        var auto by remember{mutableStateOf(settings.choice("zoom","System")=="System")}
+                        var scale by remember{mutableFloatStateOf(settings.choice("zoom","100").toFloatOrNull()?:100f)}
+                        fun applySize(){settings.choose("zoom",if(auto)"System" else scale.toInt().toString());browser.applyPreferences()}
+                        Row(Modifier.padding(18.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text("Automatic font sizing",Modifier.weight(1f))
+                            Switch(auto,{auto=it;applySize()})
+                        }
+                        Text("Website font size · "+if(auto)"Device default" else scale.toInt().toString()+"%",Modifier.padding(horizontal=18.dp))
+                        Slider(scale,{scale=it},Modifier.padding(horizontal=18.dp),enabled=!auto,valueRange=50f..200f,steps=29,onValueChangeFinished={applySize()})
+                        Text("This is how text will look on websites.",Modifier.padding(18.dp),fontSize=(if(auto)16f else scale*.16f).sp)
+                        toggle("Zoom on all websites","forceZoom"){settings.setFlag("forceZoom",it);browser.applyPreferences()}
+                    }
+                    "Passwords","Autofill"->{
+                        Text("Android handles filling and saving passwords, addresses and payment methods. Your provider decides what it supports and syncs. Velox stores no copies.",Modifier.padding(18.dp))
+                        toggle("Use Android Autofill in Velox","autofill",true)
+                        toggle("Allow Autofill in private tabs","privateFill")
+                        Option("Select Autofill provider","Manage filling across apps"){launch("android.settings.AUTOFILL_SETTINGS")}
+                        Option("Password manager","Manage credentials with Android"){
+                            if(android.os.Build.VERSION.SDK_INT>=34)android.credentials.CredentialManager::class.java.let{
+                                runCatching{context.getSystemService(it).createSettingsPendingIntent().send()}.onFailure{launch(Settings.ACTION_SECURITY_SETTINGS)}
+                            }else launch(Settings.ACTION_SECURITY_SETTINGS)
+                        }
+                        Text("Never autofill these sites",Modifier.padding(18.dp))
+                        var hosts by remember{mutableStateOf(settings.values("excludedFill"))}
+                        var host by remember{mutableStateOf("")}
+                        OutlinedTextField(host,{host=it},Modifier.padding(horizontal=18.dp),singleLine=true,label={Text("Domain, e.g. example.com")})
+                        TextButton(onClick={
+                            val domain=Uri.parse("https://"+host.trim().lowercase().removePrefix("https://").removePrefix("http://")).host.orEmpty()
+                            if(domain.isNotEmpty()){hosts=(listOf(domain)+hosts).distinct().take(100);settings.save("excludedFill",hosts);host=""}
+                        }){Text("Add exception")}
+                        hosts.forEach{h->Option(h,"Tap to remove"){hosts=hosts-h;settings.save("excludedFill",hosts)}}
+                    }
                     "Tabs"->toggle("Restore tabs on startup","restore_tabs",true){settings.restoreTabs=it;browser.persist()}
                     "Homepage"->{
                         toggle("Start on the homepage","home_start")
                         toggle("Show site shortcuts","shortcuts_visible",true)
                         toggle("Show protection shortcut","protection_button",true)
                     }
-                    "Accessibility"->options("zoom",listOf("System","80","100","120","150","180"))
                     "Language"->{
                         Text("Preferred website language",Modifier.padding(18.dp))
                         options("language",listOf("System","en","hi","ur","bn","ar","fr","de","es","it","ja","ko","pt","ru","zh"))
@@ -185,8 +250,8 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                     "Delete browsing data on quit"->toggle("Show Quit and clear data in the browser menu","quit_clear")
                     "Open links in apps"->toggle("Allow external links in legacy WebView","external_apps"){settings.externalApps=it}
                     "Data collection"->Text("History, bookmarks and preferences are stored locally. Searches go to the selected provider. Extensions and filter updates contact their publishers. Downloads use Android networking.",Modifier.padding(18.dp))
-                    "About Android Downloader"->{
-                        Text("Android Downloader 0.14.0",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
+                    "About Velox"->{
+                        Text("Velox 0.15.0",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
                         Option("Mozilla GeckoView","Mozilla Public License 2.0"){browser.newTab("https://www.mozilla.org/MPL/2.0/");exit()}
                         Option("Source code"){browser.newTab("https://github.com/saifalisew1508/Android-Downloader");exit()}
                     }

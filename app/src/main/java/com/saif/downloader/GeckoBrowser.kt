@@ -40,6 +40,9 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
     var desktop by mutableStateOf(false)
     var previewImage by mutableStateOf<android.graphics.Bitmap?>(null)
     var generation=0
+    var scrolled=0
+    var hideToolbar by mutableStateOf(false)
+    var highlights by mutableStateOf("")
 }
 
 class GeckoBrowser(private val context:Context,private val settings:AppSettings){
@@ -48,6 +51,8 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     val tabs=mutableStateListOf<GeckoTab>()
     var selected by mutableIntStateOf(0)
     val current get()=tabs[selected]
+    var startSection=""
+    var focusAddress by mutableStateOf(false)
     var bridgeStatus by mutableStateOf("Starting media detector…")
     private var extension:WebExtension?=null
     private var closed=false
@@ -71,6 +76,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             "Private tabs"->GeckoRuntimeSettings.HTTPS_ONLY_PRIVATE
             else->GeckoRuntimeSettings.ALLOW_ALL
         })
+        runtime.settings.setForceUserScalableEnabled(settings.flag("forceZoom",false))
         val scale=settings.choice("zoom","System").toIntOrNull()
         runtime.settings.setAutomaticFontSizeAdjustment(scale==null)
         if(scale!=null)runtime.settings.setFontSizeFactor(scale/100f)
@@ -100,6 +106,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 if(closed||sender.session!=tab.session||message !is JSONObject)return null
                 val page=validatedUrl(sender.url.orEmpty())?:return null
                 if(tab.url.isBlank())return null
+                if(message.has("highlights")&&page==tab.url){tab.highlights=message.optString("highlights").take(1400);return null}
                 val array=message.optJSONArray("media")?:return null
                 for(i in 0 until array.length()){
                     val item=array.optJSONObject(i)?:continue
@@ -128,10 +135,17 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val session=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(privateMode).build())
         session.settings.setUseTrackingProtection(settings.choice("protection","Standard")!="Off")
         val tab=GeckoTab(session,url,privateMode)
+        session.scrollDelegate=object:GeckoSession.ScrollDelegate{
+            override fun onScrollChanged(session:GeckoSession,scrollX:Int,scrollY:Int){
+                if(scrollY<30||scrollY<tab.scrolled-5)tab.hideToolbar=false
+                else if(scrollY>150&&scrollY>tab.scrolled+5)tab.hideToolbar=true
+                tab.scrolled=scrollY
+            }
+        }
         session.navigationDelegate=object:GeckoSession.NavigationDelegate{
             override fun onLocationChange(session:GeckoSession,url:String?,perms:MutableList<GeckoSession.PermissionDelegate.ContentPermission>,hasUserGesture:Boolean){
                 val next=url?.takeUnless{it=="about:blank"}.orEmpty()
-                if(tab.url!=next){tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
+                if(tab.url!=next){tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
                 tab.url=next
                 if(!privateMode&&settings.historyEnabled&&validatedUrl(next)!=null&&(settings.searchHistory||searchEngines.values.none{next.startsWith(it)}))settings.save("history",listOf(next)+settings.values("history"))
                 persist()
@@ -152,10 +166,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val input=value.trim();if(input.isEmpty())return
         val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: (searchEngines[engine]?:searchEngines.getValue("Google"))+Uri.encode(input)
         if(!current.privateMode&&settings.searchHistory&&searchEngines.values.any{target.startsWith(it)})settings.save("searches",listOf(input)+settings.values("searches"))
-        current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url=target;current.session.loadUri(target);persist()
+        current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url=target;current.session.loadUri(target);persist()
     }
-    fun home(){current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
-    fun reload(){current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
+    fun home(){current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
+    fun reload(){current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
     fun closeTab(index:Int){
         if(tabs.size==1)newTab()
         val old=tabs[index]
@@ -217,6 +231,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         dialog=""
         when(action){
             "Settings"->onSettings()
+            "Passwords"->{browser.startSection="Passwords";onSettings()}
             "Quit"->onQuit()
             "Downloads","Files"->onPage(action)
             "Legacy browser"->onLegacy()

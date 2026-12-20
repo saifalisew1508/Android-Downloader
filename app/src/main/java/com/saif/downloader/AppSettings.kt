@@ -1,6 +1,7 @@
 package com.saif.downloader
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import android.webkit.CookieManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -125,6 +126,26 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         when(section){
             "Customize"->{
+                val packageManager=context.packageManager
+                fun iconComponent(name:String)=android.content.ComponentName(context,context.packageName+".Velox"+name)
+                var ice by remember{mutableStateOf(packageManager.getComponentEnabledSetting(iconComponent("Ice"))==1)}
+                Text("App icon",style=MaterialTheme.typography.titleMedium)
+                Row{
+                    listOf("Default","Ice").forEach{label->
+                        val light=label=="Ice"
+                        TextButton(onClick={
+                            if(light!=ice){
+                                packageManager.setComponentEnabledSetting(iconComponent(label),1,1)
+                                packageManager.setComponentEnabledSetting(iconComponent(if(light)"Default" else "Ice"),2,1)
+                                ice=light
+                            }
+                        }){
+                            coil.compose.AsyncImage(if(light)R.drawable.velox_ice else R.drawable.velox,null,Modifier.size(40.dp))
+                            RadioButton(ice==light,null,Modifier.padding(6.dp))
+                            Text(label)
+                        }
+                    }
+                }
                 val glass=LocalGlassChoice.current
                 PreferenceRow("Liquid Glass","Translucent edges and depth. Battery Saver reduces effects.",glass.value,{
                     glass.value=it;settings.setFlag("liquid",it)
@@ -134,9 +155,29 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     listOf("System","Light","Dark").forEach { FilterChip(theme==it,{onTheme(it)},{Text(it)}) }
                 }
+                @Composable fun choices(title:String,key:String,items:List<String>){
+                    var selected by remember(key){mutableStateOf(settings.choice(key,items.first()))}
+                    HorizontalDivider()
+                    Text(title,style=MaterialTheme.typography.titleMedium)
+                    items.forEach{item->
+                        Row(Modifier.fillMaxWidth().clickable{selected=item;settings.choose(key,item)}.padding(vertical=10.dp)){
+                            RadioButton(selected==item,null)
+                            Text(item,Modifier.padding(start=14.dp))
+                        }
+                    }
+                }
+                choices("Address bar location","locationBar",listOf("Top","Bottom"))
+                StoredToggle("Show tab bar","Switch tabs directly above the page",settings.flag("tabBar",false)){settings.setFlag("tabBar",it)}
+                choices("Toolbar layout","layoutBar",listOf("Simple","Expanded"))
+                choices("Toolbar shortcut","actionBar",listOf("New tab","Share","Add bookmark","Translate","Homepage","Back","Summarize page","None"))
+                HorizontalDivider()
+                Text("Gestures",style=MaterialTheme.typography.titleMedium)
+                listOf("pull" to "Pull to refresh","hideBar" to "Scroll to hide toolbar","swipe" to "Swipe address bar to switch tabs","vertical" to "Swipe toolbar vertically to see tabs","shake" to "Shake to summarize").forEach{(id,title)->
+                    key(id){StoredToggle(title,"",settings.flag(id,id=="swipe"||id=="vertical")){settings.setFlag(id,it)}}
+                }
             }
             "Browser engine"->{
-                StoredToggle("Gecko browser","Firefox engine with signed WebExtensions and secure DNS; turn off for legacy WebView",settings.geckoEnabled){settings.geckoEnabled=it;onBrowserEngine(it)}
+                StoredToggle("Gecko browser","Mozilla engine with signed WebExtensions and secure DNS; turn off for legacy WebView",settings.geckoEnabled){settings.geckoEnabled=it;onBrowserEngine(it)}
             }
             "Download Settings"->{
                 PreferenceRow("Wi-Fi only","Use Wi-Fi for new downloads",wifi,{wifi=it;settings.wifiOnly=it})
@@ -246,7 +287,7 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
         AlertDialog(onDismissRequest={locationDialog=null},title={Text("$kind download location")},text={
             Column {
                 listOf("In-app","External storage","Media library").forEach{option->
-                    Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected==option,{selected=option});Column{Text(option);Text(when(option){"In-app"->"App-specific folder (removed on uninstall)";"Media library"->when(kind){"Video"->"Movies";"Image"->"Pictures";else->"Music"};else->"Downloads / Android Downloader"},style=MaterialTheme.typography.bodySmall)}}
+                    Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected==option,{selected=option});Column{Text(option);Text(when(option){"In-app"->"App-specific folder (removed on uninstall)";"Media library"->when(kind){"Video"->"Movies";"Image"->"Pictures";else->"Music"};else->"Downloads / Velox"},style=MaterialTheme.typography.bodySmall)}}
                 }
             }
         },confirmButton={Button(onClick={settings.setLocation(kind,selected);locationVersion++;locationDialog=null}){Text("Save")}},dismissButton={TextButton(onClick={locationDialog=null}){Text("Cancel")}})

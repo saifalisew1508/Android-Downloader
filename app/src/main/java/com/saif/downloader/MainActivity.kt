@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private val transfersFlow=MutableStateFlow<List<Transfer>>(emptyList())
     private val requests=Channel<Unit>(Channel.CONFLATED)
 
+    private var widgetSearch by mutableStateOf(false)
     private var incoming by mutableStateOf("")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +52,12 @@ class MainActivity : ComponentActivity() {
             val browser = remember { BrowserSession(this, settings) }
             var geckoEnabled by remember { mutableStateOf(settings.geckoEnabled) }
             val gecko=remember { lazy { GeckoBrowser(this,settings) } }
+            LaunchedEffect(widgetSearch){if(widgetSearch){
+                page="Browser";geckoEnabled=true
+                val b=gecko.value
+                if(b.current.url.isNotEmpty())b.newTab(privateMode=b.current.privateMode)
+                b.focusAddress=true;widgetSearch=false
+            }}
             DisposableEffect(Unit){onDispose{if(gecko.isInitialized())gecko.value.close()}}
             val appScope=rememberCoroutineScope()
             fun queue(link:String,title:String?=null,request:MediaRequestContext=MediaRequestContext(),direct:MediaLinkResult?=null){
@@ -159,6 +166,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); accept(intent) }
 
     private fun accept(intent: Intent?) {
+        if(intent?.action==Intent.ACTION_SEARCH){widgetSearch=true;intent.action=null}
         if (intent?.action == Intent.ACTION_SEND) {
             val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             incoming = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(text)?.value ?: text

@@ -1,0 +1,1 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="160dp" android:minHeight="48dp" android:updatePeriodMillis="0" android:initialLayout="@layout/velox_search" android:resizeMode="horizontal" android:widgetCategory="home_screen"/>

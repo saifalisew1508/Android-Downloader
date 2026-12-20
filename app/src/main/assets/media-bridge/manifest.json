@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
-  "name": "Downloader media bridge",
-  "version": "1.3",
+  "name": "Velox media bridge",
+  "version": "1.4",
   "browser_specific_settings": {
     "gecko": {
       "id": "media-bridge@android-downloader.local"
@@ -19,7 +19,7 @@
         "https://*/*"
       ],
       "js": [
-        "media.js"
+        "media.js", "highlights.js"
       ],
       "run_at": "document_idle",
       "all_frames": true

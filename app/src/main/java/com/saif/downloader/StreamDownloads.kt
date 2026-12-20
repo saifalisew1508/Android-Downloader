@@ -217,7 +217,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                 resolver.insert(if(media)MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
                     put(MediaStore.MediaColumns.DISPLAY_NAME,filename)
                     put(MediaStore.MediaColumns.MIME_TYPE,mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH,if(media)Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS+"/Android Downloader")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH,if(media)Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS+"/Velox")
                     put(MediaStore.MediaColumns.IS_PENDING,1)
                 })?:error("Cannot create download file")
             }

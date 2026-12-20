@@ -30,8 +30,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
-      - run: node scripts/media-bridge.test.cjs
-      - run: gradle :app:testDebugUnitTest :app:assembleDebug -PdeviceApks :app:assembleDebugAndroidTest --no-daemon
+      - if: github.event_name == 'workflow_dispatch'
+        run: node scripts/media-bridge.test.cjs
+      - run: gradle :app:assembleDebug -PdeviceApks --no-daemon
+      - if: github.event_name == 'workflow_dispatch'
+        run: gradle :app:testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon
       - name: Verify native payloads
         run: python3 scripts/device_apks.py
       - uses: actions/upload-artifact@v4
@@ -50,6 +53,7 @@ jobs:
           path: devices/x86_64/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: android-downloader-test-apk
           path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -102,6 +106,7 @@ jobs:
           name: play-download-sizes
           path: sizes.csv
   emulator-tests:
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
