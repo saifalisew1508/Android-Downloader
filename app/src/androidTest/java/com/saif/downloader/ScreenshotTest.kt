@@ -105,19 +105,19 @@ class ScreenshotTest {
         }
         shot("05-gecko-webpage")
         compose.onNodeWithContentDescription("Find media").performClick()
-        compose.waitUntil(30000){compose.onAllNodesWithText("1 verified media sources").fetchSemanticsNodes().isNotEmpty()}
+        compose.waitUntil(30000){compose.onAllNodesWithText("Download video",substring=true).fetchSemanticsNodes().isNotEmpty()}
         shot("06-gecko-media")
         val context=instrumentation.targetContext
         val engine=DownloadEngine(context)
         val before=engine.list().map{it.id}.toSet()
-        compose.onNodeWithText("Download file").performScrollTo().performClick()
+        compose.onNodeWithText("Download video",substring=true).performScrollTo().performClick()
         val deadline=SystemClock.elapsedRealtime()+45000
         while(SystemClock.elapsedRealtime()<deadline){
             val entry=engine.list().firstOrNull{it.id !in before}
             if(entry!=null){
                 check(!entry.failed){entry.label}
                 if(entry.complete){
-                    check(entry.url.endsWith("/sample.mp4?quality=360&file=a%2Bb")){entry.url}
+                    check(entry.url.isEmpty()){"Player URL must not be persisted"}
                     val uri=checkNotNull(engine.localUri(entry.id))
                     checkNotNull(context.contentResolver.openInputStream(uri)).use{source->
                         File(context.filesDir,"verified-output.mp4").outputStream().use{out->source.copyTo(out)}

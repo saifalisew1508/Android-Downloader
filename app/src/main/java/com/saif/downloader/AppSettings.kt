@@ -147,7 +147,7 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                     }
                 }
                 val glass=LocalGlassChoice.current
-                PreferenceRow("Liquid Glass","Translucent edges and depth. Battery Saver reduces effects.",glass.value,{
+                PreferenceRow("Liquid Glass","Spring motion, touch highlights and glass edges. Paused in Battery Saver.",glass.value,{
                     glass.value=it;settings.setFlag("liquid",it)
                 })
                 HorizontalDivider()

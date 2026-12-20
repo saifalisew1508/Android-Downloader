@@ -118,7 +118,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         }
 
         Row(Modifier.fillMaxWidth().then(swipe).padding(horizontal=9.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-            Box(Modifier.weight(1f).lens(28,if(dark)colors.surface else Color(0xffefedf1),.92f)){
+            Box(Modifier.weight(1f).glassMotion().lens(28,if(dark)colors.surface else Color(0xffefedf1),.92f)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Box{
                         IconButton(onClick={expanded=true},modifier=Modifier.semantics{contentDescription="Search options"}){
@@ -292,7 +292,7 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
                             else->domain.substringBefore('.').replaceFirstChar{it.uppercase()}
                         }
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable{if(url.isEmpty())open("Add shortcut")else browser.navigate(url)}.padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                            Box(Modifier.size(62.dp).lens(31,MaterialTheme.colorScheme.surface,.94f),contentAlignment=Alignment.Center){
+                            Box(Modifier.size(62.dp).glassMotion().lens(31,MaterialTheme.colorScheme.surface,.94f),contentAlignment=Alignment.Center){
                                 if(url.isBlank())Icon(Icons.Default.Add,null,tint=MaterialTheme.colorScheme.onSurface)
                                 else if(label=="Google")ProviderIcon("Google") else Box(Modifier.size(36.dp).background(listOf(Color(0xff386ed2),Color(0xff008638),Color(0xff5826a3),Color(0xff01786d))[url.hashCode().and(3)],RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){Text(label.take(1),color=Color.White,style=MaterialTheme.typography.titleLarge)}
                             }
@@ -330,7 +330,7 @@ private fun MediaHandle(count:Int,onClick:()->Unit){
         val h=(constraints.maxHeight-radius).coerceAtLeast(1f)
         Box(contentAlignment=Alignment.Center,modifier=Modifier.offset{IntOffset((x*w).roundToInt(),(y*h).roundToInt())}.size(58.dp)
             .pointerInput(w,h){detectDragGestures{change,delta->change.consume();x=(x+delta.x/w).coerceIn(0f,1f);y=(y+delta.y/h).coerceIn(0f,1f)}}
-            .lens(29,Color(0xff078cda),.91f,6).clickable(onClick=onClick).semantics{contentDescription="Find media"}){
+            .glassMotion().lens(29,Color(0xff078cda),.85f,6).clickable(onClick=onClick).semantics{contentDescription="Find media"}){
             BadgedBox(badge={Badge{Text(count.toString())}}){Canvas(Modifier.size(27.dp)){
                 val pen=2.2.dp.toPx()
                 fun stroke(x:Float,y:Float,u:Float,v:Float)=drawLine(Color.White,androidx.compose.ui.geometry.Offset(size.width*x,size.height*y),androidx.compose.ui.geometry.Offset(size.width*u,size.height*v),pen,StrokeCap.Round)
@@ -422,7 +422,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
         browser.controller.list().accept({list->extensions=list.orEmpty().filter{it.metaData?.enabled==true&&it.id!="media-bridge@android-downloader.local"}.joinToString(", "){it.metaData?.name?:it.id}},{})
     }
     @Composable fun RowScope.action(icon:ImageVector,name:String,enabled:Boolean=true,click:()->Unit){
-        Column(Modifier.weight(1f).clickable(enabled=enabled,onClick=click).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
+        Column(Modifier.weight(1f).glassMotion().clickable(enabled=enabled,onClick=click).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
             val tint=if(enabled)colors.onSurface else colors.onSurface.copy(alpha=.38f)
             Icon(icon,null,tint=tint)
             Spacer(Modifier.height(5.dp))
@@ -430,7 +430,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
         }
     }
     @Composable fun entry(icon:ImageVector,name:String,detail:String="",click:()->Unit={open(name)}){
-        Row(Modifier.fillMaxWidth().clickable(onClick=click).padding(horizontal=17.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().glassMotion().clickable(onClick=click).padding(horizontal=17.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
             Icon(icon,null,tint=colors.onSurfaceVariant)
             Column(Modifier.weight(1f).padding(start=16.dp)){
                 Text(name,style=MaterialTheme.typography.titleMedium)

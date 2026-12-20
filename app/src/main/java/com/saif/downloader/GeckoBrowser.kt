@@ -25,7 +25,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 
 private const val MEDIA_EXTENSION="media-bridge@android-downloader.local"
-private object GeckoHost {
+internal object GeckoHost {
     private var runtime:GeckoRuntime?=null
     fun get(context:Context):GeckoRuntime=runtime?:GeckoRuntime.create(context.applicationContext).also{runtime=it}
 }
@@ -222,12 +222,19 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             val key=Triple(item.finalUrl?:item.url,item.width,item.height)
             if(known[key]==null||known[key]?.verified==false&&item.verified)known[key]=item
         }
+        // Skip preliminary GETs for loaded progressive files, including extensionless player endpoints.
+        val playerUrls=observed.filter{it.playback&&it.kind=="Video"&&!it.live&&!it.isProtected&&it.height!=null&&
+            it.duration!=null&&mediaSuffix(it.url) in setOf("mp4","webm","m4v","")}.map{it.url}.toSet()
         val pending=observed.filter{source->
+            if(source.url in playerUrls){
+                if(source.playback)append(source.copy(playerFile=true))
+                return@filter false
+            }
             val cached=tab.cache.get(source)
             if(cached!=null)append(cached)
             cached==null
         }
-        results=known.values.sortedByDescending{it.verified}
+        results=known.values.sortedWith(compareByDescending<MediaLinkResult>{it.playerFile}.thenByDescending{it.verified}.thenByDescending{it.duration?:0.0})
         busy=pending.isNotEmpty()
         try{
             for(batch in pending.chunked(settings.choice("parallel","3").toIntOrNull()?.coerceIn(1,4)?:3)){
@@ -238,7 +245,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
                     tab.cache.put(source,result)
                     append(result)
                 }
-                results=known.values.sortedByDescending{it.verified}
+                results=known.values.sortedWith(compareByDescending<MediaLinkResult>{it.playerFile}.thenByDescending{it.verified}.thenByDescending{it.duration?:0.0})
             }
         }finally{busy=false}
     }
@@ -282,10 +289,10 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         Column(Modifier.fillMaxWidth().padding(16.dp)){
             Text("Media",style=MaterialTheme.typography.headlineSmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(if(busy)"Checked ${results.size} of ${sources.size} sources"else if(results.isEmpty())browser.bridgeStatus+". Play a video first."else "${results.count{it.verified}} verified media sources",Modifier.weight(1f))
+                Text(if(busy)"Checked ${results.size} of ${sources.size} sources"else if(results.isEmpty())browser.bridgeStatus+". Play a video first."else "Player · ${results.count{it.playerFile}}    Verified · ${results.count{it.verified}}",Modifier.weight(1f))
                 if(!busy)TextButton(onClick={find(true)}){Text("Rescan")}
             }
-            if(!busy&&results.isNotEmpty()&&results.none{it.verified}){
+            if(!busy&&results.isNotEmpty()&&results.none{it.verified||it.playerFile}){
                 if(results.any{it.failure?.contains("403")==true}){
                     Text("Access denied. Refresh the page and play the video again, or use the site’s Download button.",style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={dialog="";results=emptyList();browser.reload()}){Text("Refresh page")}

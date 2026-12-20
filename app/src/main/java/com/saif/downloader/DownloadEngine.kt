@@ -37,6 +37,12 @@ class DownloadEngine(private val context: Context) {
     private val streams=StreamStore(context)
     companion object { private val admission=Any() }
     private fun checkCapacity(){check(list().count{it.active&&!it.pausedStream}<AppSettings(context).maxDownloads){"Download limit reached. Wait for a transfer to finish."}}
+    fun enqueuePlayer(item:MediaLinkResult):Long=synchronized(admission){
+        require(item.playerFile&&item.playback&&!item.isProtected&&!item.live&&validatedUrl(item.url)!=null)
+        check(PlayerFiles.pending.values.none{it==item.url}){"Already downloading this video"}
+        checkCapacity()
+        streams.enqueuePlayer(item).also{AppSettings(context).markQueued(it)}
+    }
     fun pauseStream(id:Long)=streams.pause(id)
     fun resumeStream(id:Long)=synchronized(admission){checkCapacity();streams.resume(id)}
     fun enqueueStream(url:String,title:String,request:MediaRequestContext=MediaRequestContext()):Long=synchronized(admission){checkCapacity();streams.enqueue(url,title,request).also{AppSettings(context).markQueued(it)}}

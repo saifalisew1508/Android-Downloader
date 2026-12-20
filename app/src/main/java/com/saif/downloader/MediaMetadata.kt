@@ -11,7 +11,7 @@ data class MediaLinkResult(
     val mime:String?=null,val variants:List<MediaVariant> = emptyList(),
     val isProtected:Boolean=false,val live:Boolean=false,val verified:Boolean=false,
     val estimatedBytes:Long?=null,val requiresMuxer:Boolean=false,
-    val thumbnailFrame:String?=null,val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null
+    val playerFile:Boolean=false,val thumbnailFrame:String?=null,val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null
 )
 
 private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv","flv","asf","wmv",

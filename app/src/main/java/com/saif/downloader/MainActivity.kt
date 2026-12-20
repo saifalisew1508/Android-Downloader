@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
             val appScope=rememberCoroutineScope()
             fun queue(link:String,title:String?=null,request:MediaRequestContext=MediaRequestContext(),direct:MediaLinkResult?=null){
                 appScope.launch {
-                    try {withContext(Dispatchers.IO){if(title!=null)engine.enqueueStream(link,title,request)else engine.enqueue(link,direct?.request?:request,direct?.title,direct?.mime)}; requests.trySend(Unit);page="Downloads"}
+                    try {withContext(Dispatchers.IO){if(direct?.playerFile==true)engine.enqueuePlayer(direct)else if(title!=null)engine.enqueueStream(link,title,request)else engine.enqueue(link,direct?.request?:request,direct?.title,direct?.mime)}; requests.trySend(Unit);page="Downloads"}
                     catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,e.message?:"Download could not start",Toast.LENGTH_LONG).show()}
                 }
             }
@@ -317,7 +317,8 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }){Text(if(entry.pausedStream)"Resume" else "Pause")}
                                         }
-                                        if (entry.failed) TextButton(enabled = !submitting, onClick = { download(entry.url,streamTitle=if(entry.stream)entry.name else null) }) { Text("Retry") }
+                                        if(entry.failed&&entry.url.isBlank())Text("Open the video page to try again",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                                        if (entry.failed&&entry.url.isNotBlank()) TextButton(enabled = !submitting, onClick = { download(entry.url,streamTitle=if(entry.stream)entry.name else null) }) { Text("Retry") }
                                         TextButton(onClick = { deleting = entry }) { Text(if (entry.active) "Cancel" else "Delete") }
                                     }
                                 }

@@ -535,6 +535,12 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                 OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null)enriched.copy(url=quality.url) else enriched.copy(url=enriched.transferUrl()))},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
             }
             when {
+                enriched.playerFile&&!enriched.isProtected&&!enriched.live -> {
+                    Button(onClick={onDownload(enriched)},modifier=Modifier.fillMaxWidth().glassMotion().height(50.dp)){
+                        Text("Download video"+(enriched.height?.let{" · "+it+"p"}?:""))
+                    }
+                    Text("File checked when the transfer starts",style=MaterialTheme.typography.bodySmall)
+                }
                 !enriched.verified -> {
                     Text("Unavailable: "+(enriched.failure?:"Media response could not be verified"),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                 }

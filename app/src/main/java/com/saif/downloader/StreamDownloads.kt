@@ -44,7 +44,7 @@ class StreamStore(private val context: Context) {
             val id=key.toLongOrNull()?:return@mapNotNull null
             val j=get(id)?:return@mapNotNull null
             Transfer(id,j.optString("title"),j.optString("url"),j.optString("mime","video/mp2t"),j.optInt("status",DownloadManager.STATUS_PENDING),
-                0,j.optLong("bytes"),j.optLong("total",-1),true,j.optString("detail").takeIf{it.isNotBlank()})
+                0,j.optLong("bytes"),j.optLong("total",-1),!j.optBoolean("player"),j.optString("detail").takeIf{it.isNotBlank()})
         }
     }
     fun enqueue(url:String,title:String,headers:MediaRequestContext=MediaRequestContext()):Long {
@@ -53,6 +53,16 @@ class StreamStore(private val context: Context) {
         val request=work(id)
         put(id,JSONObject().put("url",url).put("title",safeFileName(title.ifBlank{"Video"}))
             .put("location",AppSettings(context).location("Video")).put("referer",headers.referer).put("userAgent",headers.userAgent).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
+        WorkManager.getInstance(context).enqueue(request)
+        return id
+    }
+    fun enqueuePlayer(item:MediaLinkResult):Long{
+        val id=synchronized(lock){var key=-System.currentTimeMillis();while(get(key)!=null)key--;key}
+        val request=work(id)
+        val title=safeFileName(item.title.substringBefore('?').ifBlank{"Video"}).take(42)+(item.height?.let{" "+it+"p"}?:"")
+        PlayerFiles.pending[id]=item.url
+        put(id,JSONObject().put("player",true).put("title",title).put("mime","video/mp4")
+            .put("location",AppSettings(context).location("Video")).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
         WorkManager.getInstance(context).enqueue(request)
         return id
     }
@@ -75,6 +85,7 @@ class StreamStore(private val context: Context) {
         Unit
     }
     fun remove(id:Long) {
+        PlayerFiles.pending.remove(id)
         val record=get(id)?:return
         synchronized(lock){prefs.edit().remove(id.toString()).commit()}
         record.optString("work").takeIf{it.isNotBlank()}?.let{WorkManager.getInstance(context).cancelWorkById(UUID.fromString(it))}
@@ -173,7 +184,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         val manager=applicationContext.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("stream_downloads","Video downloads",NotificationManager.IMPORTANCE_LOW))
         val note=NotificationCompat.Builder(applicationContext,"stream_downloads").setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(title).setContentText("Downloading video segments").setOngoing(true).setProgress(0,0,true).build()
+            .setContentTitle(title).setContentText("Downloading video").setOngoing(true).setProgress(0,0,true).build()
         return if(Build.VERSION.SDK_INT>=29)ForegroundInfo(id.hashCode(),note,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)else ForegroundInfo(id.hashCode(),note)
     }
     override suspend fun doWork():Result=withContext(Dispatchers.IO) {
@@ -185,6 +196,13 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         val folder=File(applicationContext.cacheDir,"stream-"+workerParamsId)
         try {
             setForeground(foreground(record.optString("title")))
+            if(record.optBoolean("player")){
+                output?.let{runCatching{resolver.delete(it,null,null)}}
+                output=null
+                PlayerFiles.save(applicationContext,store,id,record)
+                PlayerFiles.pending.remove(id)
+                return@withContext Result.success()
+            }
             store.update(id){it.put("status",DownloadManager.STATUS_RUNNING).put("detail","Reading playlist")}
             var raw=manifest(record.getString("url"))
             val master=parseHls(raw.first,raw.second)?:error("Invalid HLS playlist")
@@ -256,7 +274,8 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             if(e is CancellationException && store.get(id)!=null)throw e
             output?.let{runCatching{applicationContext.contentResolver.delete(it,null,null)}}
             if(e is CancellationException)throw e
-            store.update(id){it.put("status",DownloadManager.STATUS_FAILED).put("detail",if(e is MediaHttpException)mediaHttpFailure(e.code) else e.message?.take(180)?:"Stream download failed").remove("output")}
+            PlayerFiles.pending.remove(id)
+            store.update(id){it.put("status",DownloadManager.STATUS_FAILED).put("detail",if(e is MediaHttpException)mediaHttpFailure(e.code) else if(record.optBoolean("player")&&e !is IllegalStateException&&e !is IllegalArgumentException)"Video transfer interrupted" else e.message?.take(180)?:"Stream download failed").remove("output")}
             Result.failure()
         }finally{folder.deleteRecursively()}
     }

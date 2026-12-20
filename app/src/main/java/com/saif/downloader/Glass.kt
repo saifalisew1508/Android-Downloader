@@ -1,6 +1,10 @@
 package com.saif.downloader
 
 import android.content.Context
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.*
 import android.os.Build
 import android.os.PowerManager
 import androidx.compose.foundation.background
@@ -26,7 +30,7 @@ internal val LocalGlassChoice=staticCompositionLocalOf<MutableState<Boolean>>{er
 @Composable
 fun GlassScene(dark:Boolean,settings:AppSettings,content:@Composable BoxScope.()->Unit){
     val context=LocalContext.current
-    val enabled=remember{mutableStateOf(settings.flag("liquid",false))}
+    val enabled=remember{mutableStateOf(settings.flag("liquid",true))}
     val power=remember{context.getSystemService(PowerManager::class.java)}
     var saving by remember{mutableStateOf(power.isPowerSaveMode)}
     DisposableEffect(context){
@@ -128,6 +132,45 @@ private fun RefractedHeader(header:@Composable ()->Unit,body:@Composable ColumnS
         Box(Modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(29.dp))){
             Box(Modifier.matchParentSize().graphicsLayer{renderEffect=effect}.drawBehind{translate(-8.dp.toPx(),-8.dp.toPx()){drawLayer(scene)}})
             Box(Modifier.fillMaxWidth().onSizeChanged{dimensions=it}.lens(29,glass,.72f,0)){header()}
+        }
+    }
+}
+
+// Track the touch in the initial pass so normal clicks, scrolling and dragging keep ownership.
+@Composable
+internal fun Modifier.glassMotion():Modifier{
+    if(!LocalGlass.current||!android.animation.ValueAnimator.areAnimatorsEnabled())return this
+    var held by remember{mutableStateOf(false)}
+    var point by remember{mutableStateOf(Offset.Zero)}
+    val pressure=animateFloatAsState(if(held)1f else 0f,
+        animationSpec=if(held)tween(90)else spring(dampingRatio=.49f,stiffness=480f),label="Glass pressure")
+    return pointerInput(Unit){
+        awaitEachGesture{
+            val start=awaitFirstDown(false,PointerEventPass.Initial)
+            held=true
+            point=start.position
+            try{
+                do{
+                    val e=awaitPointerEvent(PointerEventPass.Initial)
+                    val finger=e.changes.firstOrNull{it.id==start.id}?:break
+                    point=finger.position
+                    if(point.y !in 0f..size.height.toFloat()||point.x !in 0f..size.width.toFloat())break
+                }while(finger.pressed)
+            }finally{held=false}
+        }
+    }.graphicsLayer{
+        val p=pressure.value
+        scaleX=1f-.035f*p
+        scaleY=1f-.073f*p
+        rotationY=(point.x/size.width.coerceAtLeast(1f)-.5f)*5f*p
+        rotationX=(.5f-point.y/size.height.coerceAtLeast(1f))*6f*p
+        cameraDistance=22*density
+    }.drawWithContent{
+        drawContent()
+        val intensity=pressure.value.coerceIn(0f,1f)
+        if(intensity>.01f&&size.minDimension>0){
+            val spot=Brush.radialGradient(listOf(Color.White.copy(alpha=.29f*intensity),Color.Transparent),point,size.minDimension*1.65f)
+            drawRoundRect(spot,cornerRadius=CornerRadius(size.minDimension/2))
         }
     }
 }
