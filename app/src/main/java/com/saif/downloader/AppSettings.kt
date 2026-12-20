@@ -177,7 +177,17 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 }
             }
             "Browser engine"->{
-                StoredToggle("Gecko browser","Mozilla engine with signed WebExtensions and secure DNS; turn off for legacy WebView",settings.geckoEnabled){settings.geckoEnabled=it;onBrowserEngine(it)}
+                var useGecko by remember{mutableStateOf(settings.geckoEnabled)}
+                Text("Browser engine",style=MaterialTheme.typography.titleLarge)
+                listOf(true,false).forEach{mode->
+                    Row(Modifier.fillMaxWidth().clickable{settings.geckoEnabled=mode;useGecko=mode;onBrowserEngine(mode)}.padding(vertical=14.dp)){
+                        RadioButton(useGecko==mode,null)
+                        Column(Modifier.padding(start=14.dp)){
+                            Text(if(mode)"GeckoView" else "Android WebView")
+                            Text(if(mode)"Extensions, private tabs and secure DNS" else "System browser engine with built-in filter lists. Separate tabs and cookies.",style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
             }
             "Download Settings"->{
                 PreferenceRow("Wi-Fi only","Use Wi-Fi for new downloads",wifi,{wifi=it;settings.wifiOnly=it})

@@ -69,6 +69,7 @@ fun Mp4Converter(initial:Uri?,onDismiss:()->Unit){
         if(uri!=null){input=uri;output=null;status="Video selected"}
     }
     fun clean(){temporary?.delete();temporary=null;transformer=null;busy=false;publishing=false;progress=null}
+    var fast by remember{mutableStateOf(true)}
     fun start(){
         val uri=input?:return
         if(uri.scheme!="content"&&uri.scheme!="file"){status="Only local files are supported";return}
@@ -77,6 +78,23 @@ fun Mp4Converter(initial:Uri?,onDismiss:()->Unit){
         try{
             val file=File(context.cacheDir,"export-"+java.util.UUID.randomUUID()+".mp4")
             temporary=file
+            if(fast){
+                publishing=true
+                status="Copying compatible tracks without re-encoding…"
+                scope.launch{
+                    try{
+                        if(remuxLocal(context,uri,file)){
+                            output=publishMp4(context,file)
+                            status="Saved in Downloads / Velox"
+                        }else{
+                            fast=false
+                            status="Track copy unavailable. Tap Convert to use H.264 / AAC."
+                        }
+                    }catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;status="Could not save the MP4"}
+                    finally{clean()}
+                }
+                return
+            }
             val listener=object:Transformer.Listener{
                 override fun onCompleted(composition:Composition,exportResult:ExportResult){
                     transformer=null;publishing=true;status="Saving converted video…"
@@ -108,7 +126,11 @@ fun Mp4Converter(initial:Uri?,onDismiss:()->Unit){
     DisposableEffect(Unit){onDispose{transformer?.cancel();if(!publishing)temporary?.delete()}}
     AlertDialog(onDismissRequest={if(!busy)onDismiss()},title={Text("Convert to MP4")},text={
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("H.264 video · AAC audio")
+            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                Text("Fast MP4 · copy tracks",Modifier.weight(1f))
+                Switch(fast,{fast=it},enabled=!busy)
+            }
+            Text(if(fast)"Preserves original video and audio codecs." else "Re-encode to H.264 video and AAC audio.",style=MaterialTheme.typography.bodySmall)
             Text(if(input==null)"No video selected" else "Local video selected",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick={picker.launch(arrayOf("video/*","application/octet-stream"))},enabled=!busy){Text("Choose video")}
             if(busy){val p=progress;if(p==null)LinearProgressIndicator(Modifier.fillMaxWidth())else LinearProgressIndicator(progress={p},modifier=Modifier.fillMaxWidth())}
@@ -124,6 +146,7 @@ fun Mp4Converter(initial:Uri?,onDismiss:()->Unit){
 suspend fun autoExportMp4(context:Context,uri:Uri):Uri {
     val file=File(context.cacheDir,"auto-"+java.util.UUID.randomUUID()+".mp4")
     try {
+        if(remuxLocal(context,uri,file))return publishMp4(context,file)
         withContext(Dispatchers.Main){
             kotlinx.coroutines.suspendCancellableCoroutine<Unit>{ continuation->
                 val listener=object:Transformer.Listener{

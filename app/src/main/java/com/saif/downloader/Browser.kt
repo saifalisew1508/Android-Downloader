@@ -324,6 +324,7 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
                     items.map{item->
                         val cached=browser.cachedProbe(token,item)
                         async {
+                            if(item.progressivePlayer())return@async item.copy(playerFile=true)
                             val result=cached?:withContext(Dispatchers.IO){limit.withPermit{MediaProbe.enrich(item)}}
                             if(cached==null)browser.rememberProbe(token,item,result)
                             result
@@ -442,7 +443,7 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
                     "Media" -> {
                         if(detecting){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Checking new media sources…",style=MaterialTheme.typography.bodySmall)}
                         else if(candidates.isEmpty()) Text("No verified media found. Play the video or switch quality, then scan again.")
-                        else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("${candidates.count{it.verified}} verified media sources",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall);TextButton(onClick={detect(true)}){Text("Rescan")}}
+                        else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Player · ${candidates.count{it.playerFile}}   Verified · ${candidates.count{it.verified}}",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall);TextButton(onClick={detect(true)}){Text("Rescan")}}
                         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                             items(candidates,key={it.url+":"+it.height}){item->
                                 MediaResultCard(item,onDownload={dialog="";onVerifiedDownload(it)},onPreview={preview=it},onStream={link,title,request->dialog="";onStream(link,title,request)})

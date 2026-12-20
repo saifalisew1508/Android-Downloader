@@ -129,3 +129,7 @@ internal fun MediaLinkResult.transferUrl():String {
     if(!verified || failure!=null || isProtected || live)return url
     return finalUrl?.let(::validatedUrl) ?: url
 }
+
+// Only ordinary progressive files use the one-request path. Playlists still need validation.
+internal fun MediaLinkResult.progressivePlayer()=playback&&kind=="Video"&&!live&&!isProtected&&
+    height!=null&&duration!=null&&mediaSuffix(url) in setOf("mp4","webm","m4v","")

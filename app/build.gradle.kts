@@ -10,8 +10,8 @@ android {
         minSdk = 29
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 21
-        versionName = "0.17.1"
+        versionCode = 22
+        versionName = "0.18.0"
     }
     buildTypes {
         release {
@@ -37,6 +37,7 @@ android {
             useLegacyPackaging = true
         }
     }
+    packaging.jniLibs.excludes += "lib/x86/*"
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -44,6 +45,9 @@ android {
     }
 }
 dependencies {
+    implementation("com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.1.1")
+    implementation("androidx.room:room-runtime:2.7.2")
+    annotationProcessor("androidx.room:room-compiler:2.7.2")
     implementation("org.mozilla.geckoview:geckoview:162.0.20261214154921")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")

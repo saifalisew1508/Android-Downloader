@@ -223,8 +223,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             if(known[key]==null||known[key]?.verified==false&&item.verified)known[key]=item
         }
         // Skip preliminary GETs for loaded progressive files, including extensionless player endpoints.
-        val playerUrls=observed.filter{it.playback&&it.kind=="Video"&&!it.live&&!it.isProtected&&it.height!=null&&
-            it.duration!=null&&mediaSuffix(it.url) in setOf("mp4","webm","m4v","")}.map{it.url}.toSet()
+        val playerUrls=observed.filter{it.progressivePlayer()}.map{it.url}.toSet()
         val pending=observed.filter{source->
             if(source.url in playerUrls){
                 if(source.playback)append(source.copy(playerFile=true))

@@ -286,6 +286,7 @@ class MainActivity : ComponentActivity() {
                             GlassPanel(Modifier.fillMaxWidth(),22) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if(entry.complete&&entry.kind==MediaKind.VIDEO)LocalVideo(entry,engine)
                                     Text(if(settings.downloadDetails)"${entry.kind.label} · ${entry.label}" else entry.label, style = MaterialTheme.typography.labelMedium)
                                     if (entry.active && !entry.pausedStream) {
                                         val progress = entry.progress

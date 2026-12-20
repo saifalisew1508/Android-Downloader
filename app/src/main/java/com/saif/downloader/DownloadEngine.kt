@@ -97,7 +97,7 @@ class DownloadEngine(private val context: Context) {
         return streams.list().sortedBy{it.id}+result.sortedByDescending { it.id }
     }
 
-    fun remove(id: Long) { if(id<0)streams.remove(id)else manager.remove(id) }
+    fun remove(id: Long) { if(id<0)streams.remove(id)else manager.remove(id); coverFile(context,id).delete();VideoLibrary.get(context).remove(id) }
 
     fun localUri(id:Long):Uri?=if(id<0)streams.get(id)?.optString("output")?.takeIf{it.isNotBlank()}?.let(Uri::parse) else manager.getUriForDownloadedFile(id)
 
