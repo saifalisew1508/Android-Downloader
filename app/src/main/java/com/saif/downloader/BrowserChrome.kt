@@ -68,11 +68,13 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         home&&dark->Color(0xff102439)
         else->colors.background
     }
+    var editing by remember(tab){mutableStateOf(false)}
+    LaunchedEffect(browser.focusAddress){if(browser.focusAddress&&dialog.isNotEmpty())open("")}
     if(dialog=="Tabs"){
+        LaunchedEffect(Unit){editing=false}
         TabGrid(browser,settings.flag("previews",true)){open("")}
         return
     }
-    var editing by remember(tab){mutableStateOf(false)}
     val requester=remember{androidx.compose.ui.focus.FocusRequester()}
     val keyboard=LocalSoftwareKeyboardController.current
     val bottom=settings.choice("locationBar","Top")=="Bottom"
