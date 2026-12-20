@@ -208,11 +208,16 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         Text("Android handles filling and saving passwords, addresses and payment methods. Your provider decides what it supports and syncs. Velox stores no copies.",Modifier.padding(18.dp))
                         toggle("Use Android Autofill in Velox","autofill",true)
                         toggle("Allow Autofill in private tabs","privateFill")
-                        Option("Select Autofill provider","Manage filling across apps"){launch("android.settings.AUTOFILL_SETTINGS")}
-                        Option("Password manager","Manage credentials with Android"){
-                            if(android.os.Build.VERSION.SDK_INT>=34)android.credentials.CredentialManager::class.java.let{
-                                runCatching{context.getSystemService(it).createSettingsPendingIntent().send()}.onFailure{launch(Settings.ACTION_SECURITY_SETTINGS)}
-                            }else launch(Settings.ACTION_SECURITY_SETTINGS)
+                        val manager=context.getSystemService(android.view.autofill.AutofillManager::class.java)
+                        var active by remember{mutableStateOf(manager.isEnabled)}
+                        androidx.lifecycle.compose.LifecycleResumeEffect(context){
+                            active=manager.isEnabled
+                            onPauseOrDispose{}
+                        }
+                        Option(if(section=="Passwords")"Manage password provider" else "Manage Autofill provider",
+                            if(active)"Android Autofill is active" else "Choose a provider in Android settings"){
+                            val actions=listOf("android.settings.CREDENTIAL_PROVIDER","android.settings.AUTOFILL_SETTINGS",Settings.ACTION_SECURITY_SETTINGS)
+                            actions.firstOrNull{action->runCatching{context.startActivity(Intent(action))}.isSuccess}
                         }
                         Text("Never autofill these sites",Modifier.padding(18.dp))
                         var hosts by remember{mutableStateOf(settings.values("excludedFill"))}
