@@ -86,6 +86,23 @@ class ScreenshotTest {
         tap("New tab")
         openFixture("player.html")
         compose.waitUntil(40000){compose.onAllNodesWithContentDescription("Find media").fetchSemanticsNodes().isNotEmpty()}
+        // Gecko reports the URL before the poster reaches the Android compositor.
+        // Wait for the fixture's color bars so we never capture an empty keyboard frame.
+        val posterDeadline=SystemClock.elapsedRealtime()+15000
+        while(true){
+            val frame=checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            val ready=try{
+                val y=frame.height/3
+                (0 until frame.width step 8).count{x->
+                    val pixel=frame.getPixel(x,y)
+                    val rgb=listOf(android.graphics.Color.red(pixel),android.graphics.Color.green(pixel),android.graphics.Color.blue(pixel))
+                    rgb.max()-rgb.min()>110
+                }>frame.width/32
+            }finally{frame.recycle()}
+            if(ready)break
+            check(SystemClock.elapsedRealtime()<posterDeadline){"Fixture poster was not rendered"}
+            SystemClock.sleep(350)
+        }
         shot("05-gecko-webpage")
         compose.onNodeWithContentDescription("Find media").performClick()
         compose.waitUntil(30000){compose.onAllNodesWithText("1 verified media sources").fetchSemanticsNodes().isNotEmpty()}

@@ -47,7 +47,7 @@ ffmpeg -hide_banner -loglevel error -i "$fixture/sample.mp4" -frames:v 1 "$fixtu
 ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=12' -t 6 -c:v libx264 -threads 2 -g 12 -sc_threshold 0 -preset ultrafast -f hls -hls_time 1 -hls_list_size 0 "$fixture/movie.m3u8"
 cat > "$fixture/index.html" <<'HTML'
 <!doctype html>
-<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Color motion · Sample video</title>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Color motion · Sample video</title>
 <meta property="og:title" content="Color motion · Sample video">
 <meta property="og:image" content="/poster.jpg">
 <script type="application/ld+json">{"@type":"VideoObject","name":"Color motion · Sample video","contentUrl":"/sample.mp4","thumbnailUrl":"/poster.jpg","duration":"PT2S"}</script>
