@@ -1,6 +1,8 @@
 package com.saif.downloader
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -54,9 +56,15 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
         refresh()
         onDispose{controller.setPromptDelegate(null)}
     }
-    ModalBottomSheet(onDismissRequest={if(!busy)onClose()}){
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max=560.dp).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            item{Text("Extensions",style=MaterialTheme.typography.headlineSmall);Text("Install signed add-ons from Mozilla Add-ons. Each extension manages its own permissions and filter lists.",style=MaterialTheme.typography.bodySmall)}
+    androidx.activity.compose.BackHandler{if(!busy)onClose()}
+    Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
+        Column{
+        Row(Modifier.fillMaxWidth().height(60.dp),verticalAlignment=Alignment.CenterVertically){
+            IconButton(onClick=onClose,enabled=!busy){Icon(Icons.Default.ArrowBack,"Back")}
+            Text("Extensions",Modifier.padding(start=14.dp),style=MaterialTheme.typography.headlineSmall)
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            if(installed.isNotEmpty())item{Text("Installed",style=MaterialTheme.typography.titleMedium)}
             if(status.isNotBlank())item{Text(status);if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
             items(installed){ext->
                 val meta=ext.metaData
@@ -77,15 +85,16 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
                 }
             }
             item{Text("Recommended",style=MaterialTheme.typography.titleLarge)}
-            items(listOf("uBlock Origin" to "ublock-origin","Ghostery" to "ghostery","AdGuard AdBlocker" to "adguard-adblocker")){(name,slug)->
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f));Button(enabled=!busy&&installed.none{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},onClick={install("https://addons.mozilla.org/firefox/downloads/latest/"+slug+"/latest.xpi")}){Text("Install")}}
+            items(listOf("uBlock Origin" to "ublock-origin","Ghostery" to "ghostery","AdGuard AdBlocker" to "adguard-adblocker","Dark Reader" to "darkreader","Privacy Badger" to "privacy-badger17","Video Background Play Fix" to "video-background-play-fix","ClearURLs" to "clearurls","Decentraleyes" to "decentraleyes")){(name,slug)->
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f));IconButton(enabled=!busy&&installed.none{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},onClick={install("https://addons.mozilla.org/firefox/downloads/latest/"+slug+"/latest.xpi")}){Icon(Icons.Default.Add,"Install "+name)}}
             }
             item{
                 var xpi by remember{mutableStateOf("")}
                 OutlinedTextField(xpi,{xpi=it},label={Text("Mozilla Add-ons signed XPI URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 Button(enabled=!busy&&xpi.startsWith("https://addons.mozilla.org/"),onClick={install(xpi)}){Text("Install from URL")}
-                TextButton(onClick={browser.newTab("https://addons.mozilla.org/android/");onClose()}){Text("Browse Mozilla Add-ons")}
             }
+        }
+        Button(onClick={browser.newTab("https://addons.mozilla.org/android/");onClose()},modifier=Modifier.fillMaxWidth().padding(16.dp)){Text("Find more extensions")}
         }
     }
 }

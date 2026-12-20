@@ -49,8 +49,11 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     val runtime=GeckoHost.get(context)
     val controller=runtime.webExtensionController
     val tabs=mutableStateListOf<GeckoTab>()
+    val closedTabs=mutableStateListOf<String>()
     var selected by mutableIntStateOf(0)
     val current get()=tabs[selected]
+    var attachment by mutableStateOf<WebResponse?>(null)
+    val fileScope=kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()+Dispatchers.IO)
     var startSection=""
     var focusAddress by mutableStateOf(false)
     var bridgeStatus by mutableStateOf("Starting media detector…")
@@ -97,7 +100,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     fun clearSites(){
         runtime.storageController.clearData(StorageController.ClearFlags.SITE_DATA)
         settings.save("gecko_tabs",emptyList());settings.save("history",emptyList());settings.save("searches",emptyList())
-        tabs.forEach{it.session.close()};tabs.clear();newTab()
+        closedTabs.clear();tabs.forEach{it.session.close()};tabs.clear();newTab()
     }
     fun persist(){if(settings.restoreTabs)settings.save("gecko_tabs",tabs.filter{!it.privateMode}.sortedByDescending{it===tabs.getOrNull(selected)}.map{it.url})}
     private fun attachBridge(tab:GeckoTab,ext:WebExtension){
@@ -154,6 +157,14 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             override fun onCanGoForward(session:GeckoSession,canGoForward:Boolean){tab.forward=canGoForward}
         }
         session.contentDelegate=object:GeckoSession.ContentDelegate{
+            override fun onExternalResponse(session:GeckoSession,response:WebResponse){
+                if(closed||tab!==tabs.getOrNull(selected)||attachment!=null||response.statusCode!=200||response.body==null||validatedUrl(response.uri)==null){
+                    response.discardBody()
+                    if(response.statusCode>=400)android.widget.Toast.makeText(context,mediaHttpFailure(response.statusCode),1).show()
+                    return
+                }
+                attachment=response
+            }
             override fun onTitleChange(session:GeckoSession,title:String?){tab.title=title.orEmpty()}
         }
         tabs.add(tab);selected=tabs.lastIndex
@@ -173,13 +184,17 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     fun closeTab(index:Int){
         if(tabs.size==1)newTab()
         val old=tabs[index]
+        if(!old.privateMode&&settings.historyEnabled&&validatedUrl(old.url)!=null){
+            closedTabs.remove(old.url);closedTabs.add(0,old.url)
+            if(closedTabs.size>20)closedTabs.removeAt(20)
+        }
         // GeckoView releases its previous session when selection is updated.
         val keep=current
         tabs.removeAt(index);selected=if(old===keep)index.coerceAtMost(tabs.lastIndex) else tabs.indexOf(keep)
         android.os.Handler(android.os.Looper.getMainLooper()).post{old.session.close()}
         persist()
     }
-    fun close(){closed=true;tabs.forEach{it.session.close()};tabs.clear();controller.setPromptDelegate(null)}
+    fun close(){closed=true;attachment?.discardBody();attachment=null;fileScope.coroutineContext[kotlinx.coroutines.Job]?.cancel();tabs.forEach{it.session.close()};tabs.clear();controller.setPromptDelegate(null)}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -193,7 +208,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
     var revision by remember(tab){mutableIntStateOf(0)}
     var busy by remember(tab){mutableStateOf(false)}
     fun find(force:Boolean=false){
-        if(force){tab.cache.clear();revision++}
+        if(force){tab.cache.clear();results=emptyList();revision++}
         dialog="Media"
     }
     val sources=if(dialog=="Media")tab.sources.values.toList() else emptyList()
@@ -204,7 +219,8 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             .sortedWith(compareByDescending<MediaLinkResult>{it.playback}.thenByDescending{it.duration?:0.0})
         val known=linkedMapOf<Triple<String,Int?,Int?>,MediaLinkResult>()
         fun append(item:MediaLinkResult){
-            known.putIfAbsent(Triple(item.finalUrl?:item.url,item.width,item.height),item)
+            val key=Triple(item.finalUrl?:item.url,item.width,item.height)
+            if(known[key]==null||known[key]?.verified==false&&item.verified)known[key]=item
         }
         val pending=observed.filter{source->
             val cached=tab.cache.get(source)
@@ -227,10 +243,21 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         }finally{busy=false}
     }
     BackHandler(tab.url.isNotBlank()){if(tab.back)tab.session.goBack()else browser.home()}
+    if(dialog=="History"||dialog=="Bookmarks"){
+        LibraryScreen(browser,settings,dialog){dialog=""}
+        return
+    }
+    if(dialog=="Extensions"){
+        GeckoExtensions(browser,onClose={dialog=""})
+        return
+    }
     BrowserChrome(browser,settings,dialog,{action->
         dialog=""
         when(action){
             "Settings"->onSettings()
+            "Tab settings"->{browser.startSection="Tabs";onSettings()}
+            "Customize homepage"->{browser.startSection="Homepage";onSettings()}
+            "Protection settings"->{browser.startSection="Enhanced Tracking Protection";onSettings()}
             "Passwords"->{browser.startSection="Passwords";onSettings()}
             "Quit"->onQuit()
             "Downloads","Files"->onPage(action)
@@ -239,12 +266,17 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             else->dialog=action
         }
     })
-    if(dialog=="Extensions")GeckoExtensions(browser,onClose={dialog=""})
+    browser.attachment?.let{SiteDownload(browser,it)}
     if(dialog=="Secure DNS")GeckoDnsDialog(browser,settings){dialog=""}
-    if(dialog=="Bookmarks"||dialog=="History"){
-        val key=if(dialog=="Bookmarks")"bookmarks" else "history"
-        AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={LazyColumn(Modifier.heightIn(max=400.dp)){items(settings.values(key)){link->TextButton(onClick={browser.navigate(link);dialog=""}){Text(link)}}}},
-            confirmButton={TextButton(onClick={if(key=="bookmarks"&&validatedUrl(tab.url)!=null&&!tab.privateMode)settings.save(key,listOf(tab.url)+settings.values(key));dialog=""}){Text(if(key=="bookmarks")"Bookmark page"else "Close")}})
+    if(dialog=="Protection")ModalBottomSheet(onDismissRequest={dialog=""}){
+        Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally){
+            coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(54.dp))
+            Text("Privacy report",style=MaterialTheme.typography.headlineSmall,modifier=Modifier.padding(12.dp))
+            Text("Tracking protection · "+settings.choice("protection","Standard"))
+            Text("HTTPS-Only Mode · "+settings.choice("https","Off"))
+            Text("Secure DNS · "+(android.net.Uri.parse(settings.geckoDns).host?:"System"))
+            TextButton(onClick={dialog="";browser.startSection="Enhanced Tracking Protection";onSettings()}){Text("Manage protection")}
+        }
     }
     if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""},containerColor=MaterialTheme.colorScheme.background.copy(alpha=if(LocalGlass.current).91f else 1f),sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
         Column(Modifier.fillMaxWidth().padding(16.dp)){
@@ -254,7 +286,10 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
                 if(!busy)TextButton(onClick={find(true)}){Text("Rescan")}
             }
             if(!busy&&results.isNotEmpty()&&results.none{it.verified}){
-                Text("No downloadable source verified. Check the source status below.",style=MaterialTheme.typography.bodySmall)
+                if(results.any{it.failure?.contains("403")==true}){
+                    Text("Access denied. Refresh the page and play the video again, or use the site’s Download button.",style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={dialog="";results=emptyList();browser.reload()}){Text("Refresh page")}
+                }else Text("No downloadable source verified.",style=MaterialTheme.typography.bodySmall)
             }
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){

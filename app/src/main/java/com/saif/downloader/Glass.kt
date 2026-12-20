@@ -26,7 +26,7 @@ internal val LocalGlassChoice=staticCompositionLocalOf<MutableState<Boolean>>{er
 @Composable
 fun GlassScene(dark:Boolean,settings:AppSettings,content:@Composable BoxScope.()->Unit){
     val context=LocalContext.current
-    val enabled=remember{mutableStateOf(settings.flag("liquid",true))}
+    val enabled=remember{mutableStateOf(settings.flag("liquid",false))}
     val power=remember{context.getSystemService(PowerManager::class.java)}
     var saving by remember{mutableStateOf(power.isPowerSaveMode)}
     DisposableEffect(context){
@@ -79,7 +79,7 @@ fun GlassPanel(modifier:Modifier=Modifier,radius:Int=20,content:@Composable BoxS
 internal fun GlassHeaderScreen(header:@Composable ()->Unit,body:@Composable ColumnScope.(Modifier)->Unit){
     if(!LocalGlass.current || Build.VERSION.SDK_INT<33){
         Column(Modifier.fillMaxSize()){
-            Box(Modifier.padding(8.dp).lens(28)){header()}
+            Box(if(LocalGlass.current)Modifier.padding(8.dp).lens(28) else Modifier.fillMaxWidth()){header()}
             body(Modifier)
         }
     }else RefractedHeader(header,body)

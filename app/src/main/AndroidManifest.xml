@@ -20,6 +20,13 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="https"/>
+                <data android:scheme="http"/>
+            </intent-filter>
         </activity>
         <activity-alias android:name=".VeloxDefault" android:targetActivity=".MainActivity" android:enabled="true" android:exported="true" android:icon="@drawable/velox">
             <intent-filter>

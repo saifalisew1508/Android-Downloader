@@ -96,17 +96,22 @@ fun displayMediaFormat(item:MediaLinkResult):String = when(item.kind) {
 internal data class MediaProbeKey(val url:String,val height:Int?,val request:MediaRequestContext)
 internal class PageProbeCache {
     private val entries=LinkedHashMap<MediaProbeKey,MediaLinkResult>()
+    private val savedAt=mutableMapOf<MediaProbeKey,Long>()
     private fun key(source:MediaLinkResult)=MediaProbeKey(source.url,source.height,source.request)
     fun get(source:MediaLinkResult):MediaLinkResult?=entries[key(source)]?.let{cached->
+        val age=System.nanoTime()-(savedAt[key(source)]?:0L)
+        if((!cached.verified&&age>30_000_000_000L)||
+           (source.playback&&!cached.playback&&!cached.verified)||
+           (cached.finalUrl!=null&&cached.finalUrl!=source.url&&age>120_000_000_000L))return null
         cached.copy(title=source.title.ifBlank{cached.title},thumbnail=source.thumbnail?:cached.thumbnail,
             thumbnailFrame=source.thumbnailFrame?:cached.thumbnailFrame,duration=source.duration?:cached.duration,
             width=source.width?:cached.width,height=source.height?:cached.height,playback=source.playback)
     }
     fun put(source:MediaLinkResult,result:MediaLinkResult){
-        entries[key(source)]=result
+        entries[key(source)]=result; savedAt[key(source)]=System.nanoTime()
 
     }
-    fun clear()=entries.clear()
+    fun clear(){entries.clear();savedAt.clear()}
 }
 
 internal fun resolveMediaRedirect(url:String,location:String?):String? {

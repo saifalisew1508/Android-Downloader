@@ -9,7 +9,7 @@ import java.io.ByteArrayOutputStream
 // Metadata requests are bounded and never replay cookies, auth headers or DRM requests.
 object MediaProbe {
     private const val LIMIT=512*1024
-    private fun open(link:String,method:String,request:MediaRequestContext,range:Boolean=false):HttpURLConnection? {
+    private fun open(link:String,method:String,request:MediaRequestContext):HttpURLConnection? {
         var url=validatedUrl(link) ?: return null
         repeat(4) {
             val c=URL(url).openConnection() as? HttpURLConnection ?: return null
@@ -17,7 +17,7 @@ object MediaProbe {
             c.requestMethod=method
             c.setRequestProperty("Accept-Encoding","identity")
             request.headers().forEach{(name,value)->c.setRequestProperty(name,value)}
-            if(range)c.setRequestProperty("Range","bytes=0-131071")
+            c.useCaches=false
             try {
                 val code=c.responseCode
                 if(code in 300..399) {
@@ -80,14 +80,7 @@ object MediaProbe {
             // Verify the actual response body or media MIME. A URL suffix or successful HEAD alone is insufficient.
             // Player probes use the same ordinary GET as a new file transfer.
             // Read only a bounded prefix even on servers that return the entire file.
-            val ranged=!item.playback && item.kind !in listOf("HLS","DASH")
-            var c=open(item.url,"GET",item.request,ranged)?:return fail("No HTTP response")
-            // A public server can reject an otherwise valid Range request. 416 is not an access denial.
-            // Do not retry 401/403 using different headers, methods, sessions or URLs.
-            if(ranged&&c.responseCode==416){
-                c.disconnect()
-                c=open(item.url,"GET",item.request,false)?:return fail("No HTTP response")
-            }
+            val c=open(item.url,"GET",item.request)?:return fail("No HTTP response")
             var result=item
             var document:String?=null
             try{
@@ -129,14 +122,23 @@ object MediaProbe {
                 var protectedStream=meta.isProtected
                 var live=meta.live
                 if(result.kind=="HLS"&&meta.variants.isNotEmpty()&&!protectedStream){
-                    val child=meta.variants.firstNotNullOfOrNull{it.url}?.let{manifest(it,item.request)}?.let{parseHls(it.first,it.second)}
+                    var denied:MediaHttpException?=null
+                    val candidates=meta.variants.mapNotNull{it.url}.distinct()
+                    val rejected=mutableSetOf<String>()
+                    val child=candidates.take(4).firstNotNullOfOrNull{url->
+                        val parsed=try{manifest(url,item.request)?.let{parseHls(it.first,it.second)}}catch(e:MediaHttpException){denied=e;null}
+                        if(parsed==null)rejected.add(url)
+                        parsed
+                    }
+                    if(child==null)denied?.let{throw it}
+                    if(rejected.isNotEmpty())result=result.copy(variants=meta.variants.filterNot{it.url in rejected})
                     if(child==null)return fail("HLS media playlist could not be validated")
                     duration=child.duration?:duration
                     protectedStream=protectedStream||child.isProtected
                     live=child.live
                 }
                 val bw=meta.variants.mapNotNull{it.bandwidth}.maxOrNull()
-                result=result.copy(bytes=null,duration=duration,variants=meta.variants,isProtected=protectedStream,live=live,requiresMuxer=meta.requiresMuxer,
+                result=result.copy(bytes=null,duration=duration,variants=result.variants.ifEmpty{meta.variants},isProtected=protectedStream,live=live,requiresMuxer=meta.requiresMuxer,
                     verified=true,estimatedBytes=if(duration!=null&&bw!=null&&!live)(duration*bw/8.0).toLong().takeIf{it>0}else null)
             }
             result

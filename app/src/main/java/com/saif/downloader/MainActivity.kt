@@ -1,6 +1,8 @@
 package com.saif.downloader
 
 import android.content.Intent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import android.widget.Toast
 import androidx.compose.material3.Surface
 import androidx.activity.compose.BackHandler
@@ -37,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private val transfersFlow=MutableStateFlow<List<Transfer>>(emptyList())
     private val requests=Channel<Unit>(Channel.CONFLATED)
 
+    private var externalPage by mutableStateOf("")
     private var widgetSearch by mutableStateOf(false)
     private var incoming by mutableStateOf("")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +55,14 @@ class MainActivity : ComponentActivity() {
             val browser = remember { BrowserSession(this, settings) }
             var geckoEnabled by remember { mutableStateOf(settings.geckoEnabled) }
             val gecko=remember { lazy { GeckoBrowser(this,settings) } }
+            LaunchedEffect(externalPage){
+                if(externalPage.isNotBlank()){
+                    page="Browser";geckoEnabled=true
+                    val b=gecko.value
+                    if(b.tabs.size<20)b.newTab(externalPage)else android.widget.Toast.makeText(this@MainActivity,"Close a tab before opening another link",1).show()
+                    externalPage=""
+                }
+            }
             LaunchedEffect(widgetSearch){if(widgetSearch){
                 page="Browser";geckoEnabled=true
                 val b=gecko.value
@@ -121,31 +132,30 @@ class MainActivity : ComponentActivity() {
                 }
             }
             MaterialTheme(colorScheme = if (dark) darkColorScheme(
-                background=Color(0xFF101A25),onBackground=Color(0xFFE5E9EF),
-                surface=Color(0xFF213142),onSurface=Color(0xFFE5E9EF),
-                surfaceVariant=Color(0xFF2A4055),onSurfaceVariant=Color(0xFFB8C9D9),
-                primary=Color(0xFF6EC7FF),onPrimary=Color(0xFF002F4C),
-                primaryContainer=Color(0xFF136AA2),onPrimaryContainer=Color(0xFFE5E9EF),
-                secondaryContainer=Color(0xFF303F52),onSecondaryContainer=Color(0xFFE5E9EF),
+                background=Color(0xFF1C1B22),onBackground=Color(0xFFF5F3FF),
+                surface=Color(0xFF302F36),onSurface=Color(0xFFF5F3FF),
+                surfaceVariant=Color(0xFF393840),onSurfaceVariant=Color(0xFFCBC8D3),
+                primary=Color(0xFFC5B4FF),onPrimary=Color(0xFF31166C),
+                primaryContainer=Color(0xFF583CA1),onPrimaryContainer=Color(0xFFF5F3FF),
+                secondaryContainer=Color(0xFF42365C),onSecondaryContainer=Color(0xFFF5F3FF),
                 outline=Color(0xFF687589),outlineVariant=Color(0xFF3C4654),
-                surfaceContainer=Color(0xFF1A2A3B),surfaceContainerHigh=Color(0xFF24374A))
+                surfaceContainer=Color(0xFF232228),surfaceContainerHigh=Color(0xFF302F36))
                 else lightColorScheme(
-                background=Color(0xFFEFF4F8),onBackground=Color(0xFF142535),
-                surface=Color(0xFFFFFFFF),onSurface=Color(0xFF142535),
-                surfaceVariant=Color(0xFFE1E7ED),onSurfaceVariant=Color(0xFF566476),
-                primary=Color(0xFF087BB6),onPrimary=Color.White,
-                primaryContainer=Color(0xFFD9E4F0),onPrimaryContainer=Color(0xFF142535),
-                secondaryContainer=Color(0xFFDCE5EE),onSecondaryContainer=Color(0xFF142535),
+                background=Color(0xFFF8F7FC),onBackground=Color(0xFF17142C),
+                surface=Color(0xFFFFFFFF),onSurface=Color(0xFF17142C),
+                surfaceVariant=Color(0xFFEFEDF6),onSurfaceVariant=Color(0xFF625F6E),
+                primary=Color(0xFF7044D6),onPrimary=Color.White,
+                primaryContainer=Color(0xFFE6DCFF),onPrimaryContainer=Color(0xFF17142C),
+                secondaryContainer=Color(0xFFE9E2F8),onSecondaryContainer=Color(0xFF17142C),
                 outline=Color(0xFF738194),outlineVariant=Color(0xFFC8D0D8),
-                surfaceContainer=Color(0xFFF3F5F7),surfaceContainerHigh=Color(0xFFEFF4F8))) {
+                surfaceContainer=Color(0xFFF5F3FB),surfaceContainerHigh=Color(0xFFF8F7FC))) {
                 GlassScene(dark,settings) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                        if(page=="Downloads"||page=="Files") Row(Modifier.fillMaxWidth().padding(8.dp).lens(28).padding(horizontal=8.dp,vertical=4.dp),
-                            verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.SpaceBetween) {
-                            TextButton(onClick={page="Browser"}){Text("Browser")}
-                            Text(page,color=MaterialTheme.colorScheme.onSurface,style=MaterialTheme.typography.headlineSmall)
-                            if(page=="Downloads") TextButton(onClick={page="Files"}) { Text("Files") }
-                            else if(page!="Settings") TextButton(onClick={page="Settings"}) { Text("Settings") }
+                        if(page=="Downloads"||page=="Files")Row(Modifier.fillMaxWidth().height(60.dp),verticalAlignment=Alignment.CenterVertically){
+                            IconButton(onClick={page="Browser"}){Icon(Icons.Default.ArrowBack,"Back")}
+                            Text(page,Modifier.weight(1f).padding(start=12.dp),style=MaterialTheme.typography.headlineSmall)
+                            IconButton(onClick={page=if(page=="Files")"Downloads" else "Files"}){Icon(Icons.Default.List,"Switch files and downloads")}
+                            IconButton(onClick={gecko.value.startSection="Download Settings";page="Settings"}){Icon(Icons.Default.Settings,"Download settings")}
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when(page) {
@@ -166,6 +176,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); accept(intent) }
 
     private fun accept(intent: Intent?) {
+        if(intent?.action==Intent.ACTION_VIEW){
+            externalPage=validatedUrl(intent.dataString.orEmpty()).orEmpty()
+            intent.action=null
+        }
         if(intent?.action==Intent.ACTION_SEARCH){widgetSearch=true;intent.action=null}
         if (intent?.action == Intent.ACTION_SEND) {
             val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
@@ -177,6 +191,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Downloads(engine: DownloadEngine, shared: String, consumed: () -> Unit, filesOnly: Boolean) {
         val settings=remember{AppSettings(this@MainActivity)}
+        var showNew by rememberSaveable{mutableStateOf(false)}
         var url by rememberSaveable { mutableStateOf("") }
         var statusFilter by rememberSaveable { mutableStateOf(if(filesOnly) "Completed" else "All") }
         var kindFilter by rememberSaveable { mutableStateOf("All types") }
@@ -191,14 +206,14 @@ class MainActivity : ComponentActivity() {
 
         fun refresh(){requests.trySend(Unit)}
         LaunchedEffect(engine,filesOnly){refresh()}
-        LaunchedEffect(shared) { if (shared.isNotBlank()) { url = shared; consumed() } }
+        LaunchedEffect(shared) { if (shared.isNotBlank()) { url = shared;showNew=true; consumed() } }
         fun download(value: String, clear: Boolean = false, streamTitle:String?=null) {
             if (submitting) return
             submitting = true
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) { if(streamTitle!=null)engine.enqueueStream(value,streamTitle)else engine.enqueue(value) }
-                    if (clear) url = ""
+                    if (clear){url="";showNew=false}
                     refresh()
                     snack.showSnackbar("Download queued")
                 } catch (e: Exception) {
@@ -222,7 +237,7 @@ class MainActivity : ComponentActivity() {
             snackbarHost = { SnackbarHost(snack) }
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 2.dp)) {
-                if(!filesOnly) GlassPanel(Modifier.fillMaxWidth()) {
+                if(!filesOnly&&showNew) GlassPanel(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("New download", style = MaterialTheme.typography.headlineSmall)
                         OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true,
@@ -235,7 +250,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Spacer(Modifier.height(20.dp))
+                if(!filesOnly)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                    TextButton(onClick={showNew=!showNew}){Text(if(showNew)"Close" else "＋  New download")}
+                    TextButton(onClick={runCatching{startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))}.onFailure{Toast.makeText(this@MainActivity,"Open Downloads in Files",0).show()}}){Text("Device downloads")}
+                }
+                if(filesOnly||transfers.isNotEmpty()){
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(if(filesOnly) "Saved files" else "Transfers", style = MaterialTheme.typography.titleLarge)
@@ -251,11 +270,13 @@ class MainActivity : ComponentActivity() {
                         FilterChip(selected = kindFilter == name, onClick = { kindFilter = name }, label = { Text(name) })
                     }
                 }
+                }
                 if (filtered.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("No downloads here", style = MaterialTheme.typography.titleMedium)
-                            if (transfers.isEmpty() && !filesOnly) Text("Paste a direct file link to get started.", style = MaterialTheme.typography.bodyMedium)
+                            Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(82.dp),tint=MaterialTheme.colorScheme.primary)
+                            Text(if(transfers.isEmpty())"No downloads yet" else "No matching downloads", style = MaterialTheme.typography.titleMedium)
+                            if (transfers.isEmpty() && !filesOnly) Text("Your Velox transfers will appear here.", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 } else {

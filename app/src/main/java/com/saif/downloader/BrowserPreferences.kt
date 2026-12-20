@@ -13,13 +13,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private val groups=linkedMapOf(
-    "General" to listOf("Search","Tabs","Homepage","Customize","Passwords","Autofill","Accessibility","Language","Translations"),
+    "General" to listOf("Search","Tabs","Homepage","Customize","Passwords","Autofill","Accessibility","Language","Translations","Page summaries","Set as default browser"),
     "Privacy and security" to listOf("Private browsing","HTTPS-Only Mode","DNS over HTTPS","Enhanced Tracking Protection","Site settings","Delete browsing data","Delete browsing data on quit","Notifications","Data collection"),
     "Advanced" to listOf("Extensions","Ad blocking","Open links in apps","Download Settings","Auto convert to MP4","Network","Browser engine","Browser Labs","Remote debugging via USB","Local Network Access / Nearby Devices"),
     "About" to listOf("Feedback","About Velox")
@@ -93,6 +94,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
             }
         }
     }
+    if(sheet=="Extensions"){GeckoExtensions(browser){sheet=""};return}
     GlassHeaderScreen(header={
         Row(Modifier.fillMaxWidth().heightIn(min=62.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
             IconButton(onClick={back()}){Icon(Icons.Default.ArrowBack,"Back")}
@@ -107,9 +109,9 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
     }){inset->
         if(section.isEmpty()){
             Column(Modifier.fillMaxWidth().verticalScroll(scroll).then(inset)){
-                if(!searching)GlassPanel(Modifier.fillMaxWidth().padding(12.dp),24){
+                if(!searching)Surface(Modifier.fillMaxWidth().padding(10.dp),shape=RoundedCornerShape(10.dp),shadowElevation=3.dp){
                     Row(Modifier.padding(20.dp),verticalAlignment=Alignment.CenterVertically){
-                        Icon(Icons.Default.AccountCircle,null,Modifier.size(56.dp),tint=MaterialTheme.colorScheme.primary)
+                        coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)))
                         Column(Modifier.padding(start=16.dp)){
                             Text("Local profile",style=MaterialTheme.typography.titleMedium)
                             Text("Tabs and bookmarks stay on this device",color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -124,7 +126,12 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                         Text(heading,Modifier.padding(18.dp),style=MaterialTheme.typography.labelLarge)
                         visible.forEach{name->
-                            if(name=="Remote debugging via USB"){
+                            if(name=="Set as default browser"){
+                                val roles=context.getSystemService(android.app.role.RoleManager::class.java)
+                                var held by remember{mutableStateOf(roles.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))}
+                                androidx.lifecycle.compose.LifecycleResumeEffect(context){held=roles.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER);onPauseOrDispose{}}
+                                Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f));Switch(held,{defaultBrowser(context)})}
+                            }else if(name=="Remote debugging via USB"){
                                 var debug by remember{mutableStateOf(browser.runtime.settings.getRemoteDebuggingEnabled())}
                                 Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
                                     Text(name,Modifier.weight(1f))
@@ -132,6 +139,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                                 }
                             }else Option(name,detail(name)){
                                 when(name){
+                                    "Set as default browser"->defaultBrowser(context)
                                     "Extensions","DNS over HTTPS"->sheet=name
                                     "Notifications"->launch(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                     "Local Network Access / Nearby Devices"->launch(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)
@@ -229,11 +237,25 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         }){Text("Add exception")}
                         hosts.forEach{h->Option(h,"Tap to remove"){hosts=hosts-h;settings.save("excludedFill",hosts)}}
                     }
-                    "Tabs"->toggle("Restore tabs on startup","restore_tabs",true){settings.restoreTabs=it;browser.persist()}
+                    "Tabs"->{
+                        Text("Tab view",Modifier.padding(18.dp))
+                        options("tabsLayout",listOf("Grid","List"))
+                        toggle("Restore tabs on startup","restore_tabs",true){settings.restoreTabs=it;browser.persist()}
+                        toggle("Show tab previews","previews",true)
+                    }
+                    "Page summaries"->{
+                        Text("Highlights use sentences from the page on this device. Choose Summarize page in Customize for a toolbar shortcut.",Modifier.padding(18.dp))
+                        toggle("Shake to summarize","shake")
+                    }
                     "Homepage"->{
+                        Text("Wallpaper · Light theme",Modifier.padding(18.dp))
+                        options("wallpaper",listOf("Blush","Sky","Lilac","Plain"))
+                        HorizontalDivider()
                         toggle("Start on the homepage","home_start")
+                        toggle("Recently visited","home_history")
+                        toggle("Bookmarks","home_bookmarks")
                         toggle("Show site shortcuts","shortcuts_visible",true)
-                        toggle("Show protection shortcut","protection_button",true)
+                        toggle("Privacy report","protection_button",true)
                     }
                     "Language"->{
                         Text("Preferred website language",Modifier.padding(18.dp))
@@ -256,7 +278,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                     "Open links in apps"->toggle("Allow external links in legacy WebView","external_apps"){settings.externalApps=it}
                     "Data collection"->Text("History, bookmarks and preferences are stored locally. Searches go to the selected provider. Extensions and filter updates contact their publishers. Downloads use Android networking.",Modifier.padding(18.dp))
                     "About Velox"->{
-                        Text("Velox 0.15.0",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
+                        Text("Velox 0.16.0",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
                         Option("Mozilla GeckoView","Mozilla Public License 2.0"){browser.newTab("https://www.mozilla.org/MPL/2.0/");exit()}
                         Option("Source code"){browser.newTab("https://github.com/saifalisew1508/Android-Downloader");exit()}
                     }
@@ -265,6 +287,5 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         }
     }
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Clear data and close tabs?")},confirmButton={TextButton(onClick={confirm=false;clear()}){Text("Clear")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
-    if(sheet=="Extensions")GeckoExtensions(browser){sheet=""}
     if(sheet=="DNS over HTTPS")GeckoDnsDialog(browser,settings){sheet=""}
 }
