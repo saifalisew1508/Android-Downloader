@@ -1,6 +1,12 @@
 # Android Downloader
 
-## 0.12.0 • Browser and Android distribution
+## 0.13.0 • Browser settings and media
+
+Settings includes searchable categories, a home screen editor, per-browser DNS, HTTPS-only mode, site privacy controls and download preferences. Browser Labs controls parallel verification and tab previews. Website language changes Gecko's preferred locales. Some options open Android settings or Mozilla Add-ons. This is an independent GeckoView app with local profiles.
+
+Media candidates include HTML media elements, alternate sources and observed resource URLs. There is no fixed result count. Known ad hosts, duplicates and protected player elements are filtered. Tap a source address to inspect or copy it, including any sensitive URL parameters. Verification prioritizes the player and caches responses for the current page. A complete manifest is reused on the first scan. Clear HLS downloads pause between ordered batches. A changed playlist or mismatched partial file restarts the transfer.
+
+### Browser and Android distribution
 
 The GeckoView browser opens with a compact toolbar, selectable search provider, editable shortcuts and separate private tabs. Open the three-dot menu for downloads and settings. Use Extensions for signed Mozilla add-ons or More → Secure DNS for browser DNS. The Passwords shortcut opens Android settings. Firefox account sync is not integrated.
 

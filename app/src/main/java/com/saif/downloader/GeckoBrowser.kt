@@ -200,7 +200,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         results=known.values.sortedByDescending{it.verified}
         busy=pending.isNotEmpty()
         try{
-            for(batch in pending.chunked(3)){
+            for(batch in pending.chunked(settings.choice("parallel","3").toIntOrNull()?.coerceIn(1,4)?:3)){
                 if(tab.generation!=generation)break
                 val checked=batch.map{source->async(Dispatchers.IO){source to MediaProbe.enrich(source)}}.awaitAll()
                 if(tab.generation!=generation)break

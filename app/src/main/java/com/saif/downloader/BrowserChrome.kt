@@ -66,7 +66,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         else->colors.background
     }
     if(dialog=="Tabs"){
-        TabGrid(browser){open("")}
+        TabGrid(browser,settings.flag("previews",true)){open("")}
         return
     }
     Column(Modifier.fillMaxSize().background(backdrop)){
@@ -112,7 +112,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             if(!home)IconButton(onClick={browser.newTab(privateMode=tab.privateMode)}){Icon(Icons.Default.Add,"New tab",tint=tint)}
             IconButton(onClick={
                 val page=tab.url
-                if(!home&&!tab.privateMode)view?.capturePixels()?.accept({image->
+                if(!home&&!tab.privateMode&&settings.flag("previews",true))view?.capturePixels()?.accept({image->
                     if(image!=null&&tab in browser.tabs&&page==tab.url)tab.previewImage=android.graphics.Bitmap.createScaledBitmap(image,240,(240f*image.height/image.width).toInt().coerceIn(1,480),true)
                 },{})
                 open("Tabs")
@@ -216,7 +216,7 @@ private fun MediaHandle(count:Int,onClick:()->Unit){
 }
 
 @Composable
-private fun TabGrid(browser:GeckoBrowser,close:()->Unit){
+private fun TabGrid(browser:GeckoBrowser,previews:Boolean,close:()->Unit){
     var privateMode by remember{mutableStateOf(browser.current.privateMode)}
     var filter by remember{mutableStateOf("")}
     BackHandler{close()}
@@ -239,7 +239,7 @@ private fun TabGrid(browser:GeckoBrowser,close:()->Unit){
                             }
                             Box(Modifier.fillMaxWidth().height(146.dp).background(MaterialTheme.colorScheme.background),contentAlignment=Alignment.Center){
                                 val image=item.previewImage
-                                if(image!=null)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+                                if(image!=null&&previews)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
                                 else Icon(if(privateMode)Icons.Default.Lock else Icons.Default.Home,null,Modifier.size(36.dp))
                             }
                         }

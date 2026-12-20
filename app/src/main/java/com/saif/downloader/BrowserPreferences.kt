@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 private val groups=linkedMapOf(
     "General" to listOf("Search","Tabs","Homepage","Customize","Passwords","Autofill","Accessibility","Language","Translations"),
     "Privacy and security" to listOf("Private browsing","HTTPS-Only Mode","DNS over HTTPS","Enhanced Tracking Protection","Site settings","Delete browsing data","Delete browsing data on quit","Notifications","Data collection"),
-    "Advanced" to listOf("Extensions","Ad blocking","Open links in apps","Download Settings","Auto convert to MP4","Network","Browser engine","Remote debugging via USB","Local Network Access / Nearby Devices"),
+    "Advanced" to listOf("Extensions","Ad blocking","Open links in apps","Download Settings","Auto convert to MP4","Network","Browser engine","Browser Labs","Remote debugging via USB","Local Network Access / Nearby Devices"),
     "About" to listOf("Feedback","About Android Downloader")
 )
 
@@ -104,7 +104,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         }
         if(section.isEmpty()){
             Column(Modifier.fillMaxWidth().verticalScroll(scroll)){
-                if(!searching)Surface(Modifier.fillMaxWidth().padding(10.dp),shape=RoundedCornerShape(10.dp),shadowElevation=3.dp,onClick={section="Private browsing"}){
+                if(!searching)Surface(Modifier.fillMaxWidth().padding(10.dp),shape=RoundedCornerShape(10.dp),shadowElevation=3.dp){
                     Row(Modifier.padding(20.dp),verticalAlignment=Alignment.CenterVertically){
                         Icon(Icons.Default.AccountCircle,null,Modifier.size(56.dp),tint=MaterialTheme.colorScheme.primary)
                         Column(Modifier.padding(start=16.dp)){
@@ -149,6 +149,12 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                 Box(Modifier.weight(1f)){legacy(section)}
             }else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())){
                 when(section){
+                    "Browser Labs"->{
+                        Text("Parallel media checks",Modifier.padding(18.dp),style=MaterialTheme.typography.titleMedium)
+                        Text("Choose how many sources the browser verifies at once. All results stay available.",Modifier.padding(horizontal=18.dp))
+                        options("parallel",listOf("1","2","3","4"),"3")
+                        toggle("Show tab previews","previews",true)
+                    }
                     "Search"->options("engine",searchEngines.keys.toList())
                     "Tabs"->toggle("Restore tabs on startup","restore_tabs",true){settings.restoreTabs=it;browser.persist()}
                     "Homepage"->{

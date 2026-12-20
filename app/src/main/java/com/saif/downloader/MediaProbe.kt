@@ -80,7 +80,7 @@ object MediaProbe {
             // Verify the actual response body or media MIME. A URL suffix or successful HEAD alone is insufficient.
             // Player probes use the same ordinary GET as a new file transfer.
             // Read only a bounded prefix even on servers that return the entire file.
-            val ranged=!item.playback
+            val ranged=!item.playback && item.kind !in listOf("HLS","DASH")
             var c=open(item.url,"GET",item.request,ranged)?:return fail("No HTTP response")
             // A public server can reject an otherwise valid Range request. 416 is not an access denial.
             // Do not retry 401/403 using different headers, methods, sessions or URLs.
@@ -89,12 +89,14 @@ object MediaProbe {
                 c=open(item.url,"GET",item.request,false)?:return fail("No HTTP response")
             }
             var result=item
+            var document:String?=null
             try{
                 if(c.responseCode !in listOf(200,206))return fail(mediaHttpFailure(c.responseCode))
                 val type=c.contentType?.substringBefore(';')?.trim()
-                val data=ByteArray(128*1024)
+                val stream=item.kind in listOf("HLS","DASH") || mimeKind(type) in listOf("HLS","DASH")
                 val hasMetadata=item.playback && item.height!=null && item.duration!=null && item.kind=="Video"
-                val prefixLimit=if(hasMetadata) 8192 else data.size
+                val prefixLimit=when{stream->LIMIT+1;hasMetadata->8192;else->128*1024}
+                val data=ByteArray(prefixLimit)
                 var n=0
                 c.inputStream.use{input->
                     while(n<prefixLimit){val read=input.read(data,n,prefixLimit-n);if(read<=0)break;n+=read}
@@ -110,12 +112,17 @@ object MediaProbe {
                     return fail("No standalone MP4 header")
                 val kind=mimeKind(mime)?:return fail("Response is not a recognized media file")
                 val size=if(c.responseCode==206)lengthFromRange(c.getHeaderField("Content-Range"))else c.contentLengthLong.takeIf{it>0}
+                if(kind in listOf("HLS","DASH")){
+                    if(n>LIMIT || (size?:0L)>LIMIT)return fail("Playlist too large")
+                    if(size==n.toLong() || (c.responseCode==200 && n<prefixLimit))
+                        document=String(data,0,n,Charsets.UTF_8)
+                }
                 result=item.copy(kind=kind,mime=mime,bytes=size,
                     duration=item.duration?:mp4?.duration,width=item.width?:mp4?.width,height=item.height?:mp4?.height,
                     verified=kind in listOf("Video","Audio"),finalUrl=c.url.toString(),failure=null)
             }finally{c.disconnect()}
             if(result.kind in listOf("HLS","DASH")){
-                val raw=manifest(result.finalUrl?:result.url,item.request)
+                val raw=document?.let{it to (result.finalUrl?:result.url)}?:manifest(result.finalUrl?:result.url,item.request)
                 val meta=raw?.let{(text,base)->if(result.kind=="HLS")parseHls(text,base)else parseDash(text,base)}
                     ?:return result.copy(bytes=null,verified=false,failure="Manifest could not be validated")
                 var duration=meta.duration?:item.duration

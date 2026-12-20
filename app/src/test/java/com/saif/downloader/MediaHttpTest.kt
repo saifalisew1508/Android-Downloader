@@ -79,6 +79,23 @@ class MediaHttpTest {
             assertEquals(2,calls.get())
         }
     }
+    @Test fun singleUsePlaylistIsReadOnce(){
+        val calls=AtomicInteger()
+        val bytes="#EXTM3U\n#EXTINF:2,\npart.ts\n#EXT-X-ENDLIST".toByteArray()
+        withServer({e->
+            if(calls.incrementAndGet()>1)e.sendResponseHeaders(403,-1)
+            else{
+                e.responseHeaders.add("Content-Type","application/vnd.apple.mpegurl")
+                e.sendResponseHeaders(200,bytes.size.toLong())
+                e.responseBody.write(bytes)
+            }
+        }){url->
+            val result=MediaProbe.enrich(MediaLinkResult(url,"HLS"))
+            assertTrue(result.failure,result.verified)
+            assertEquals(1,calls.get())
+            assertEquals(2.0,result.duration!!,0.01)
+        }
+    }
     @Test fun unauthorizedAndRateLimitedMessagesAreDistinct(){
         assertTrue(mediaHttpFailure(401).contains("Authentication"))
         assertTrue(mediaHttpFailure(429).contains("rate limit"))

@@ -58,6 +58,7 @@ import org.json.JSONTokener
 private data class Tab(val id:Int,val url:String)
 
 class BrowserSession(private val context:Context,private val settings:AppSettings) {
+    fun parallelChecks()=settings.choice("parallel","3").toIntOrNull()?.coerceIn(1,4)?:3
     private val restored=if(settings.restoreTabs)settings.values("tabs").filter{validatedUrl(it)!=null}.take(20)else emptyList()
     private var nextId=maxOf(1,restored.size)
     private val views=mutableMapOf<Int,WebView>()
@@ -317,7 +318,7 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
         if(lastToken!=token){candidates=emptyList();lastToken=token}
         browser.detect{raw->scope.launch {
             try{
-                val limit=Semaphore(3)
+                val limit=Semaphore(browser.parallelChecks())
                 suspend fun verify(items:List<MediaLinkResult>)=coroutineScope{
                     items.map{item->
                         val cached=browser.cachedProbe(token,item)
@@ -329,7 +330,7 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
                     }.map{it.await()}
                 }
                 val checked=mutableListOf<MediaLinkResult>()
-                for(group in raw.chunked(3)){
+                for(group in raw.chunked(browser.parallelChecks())){
                     if(token!=browser.pageToken()||dialog!="Media")break
                     checked+=verify(group).filter{it.verified||it.playback}
                     if(token==browser.pageToken())candidates=checked.toList()
@@ -467,6 +468,24 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
     var selected by remember(enriched.url){mutableStateOf<MediaVariant?>(null)}
     val quality=selected?:enriched.variants.firstOrNull()
     val format=displayMediaFormat(enriched)
+    var showLink by remember(enriched.url){mutableStateOf(false)}
+    val sourceLink=quality?.url?:enriched.url
+    if(showLink){
+        AlertDialog(onDismissRequest={showLink=false},title={Text("Media link")},text={
+            Column{
+                Text("This URL may include a private access token. Only copy it to a trusted destination.",style=MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(12.dp))
+                LazyColumn(Modifier.heightIn(max=220.dp)){item{Text(sourceLink,style=MaterialTheme.typography.bodyMedium)}}
+            }
+        },dismissButton={TextButton(onClick={showLink=false}){Text("Cancel")}},confirmButton={
+            TextButton(onClick={
+                val clip=android.content.ClipData.newPlainText("Media link",sourceLink)
+                clip.description.extras=android.os.PersistableBundle().apply{putBoolean("android.content.extra.IS_SENSITIVE",true)}
+                context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+                showLink=false
+            }){Text("Copy")}
+        })
+    }
     GlassPanel(Modifier.fillMaxWidth(),18){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
@@ -498,7 +517,7 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
             if(enriched.variants.isNotEmpty()){
                 Text("Available qualities",style=MaterialTheme.typography.labelMedium)
                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    items(enriched.variants.distinctBy{it.label}){quality->
+                    items(enriched.variants.distinct()){quality->
                         Surface(onClick={selected=quality},shape=RoundedCornerShape(12.dp),color=if((selected?:enriched.variants.firstOrNull())==quality)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant){
                             Column(Modifier.padding(horizontal=12.dp,vertical=8.dp)){
                                 Text(quality.label,style=MaterialTheme.typography.labelLarge)
@@ -511,7 +530,7 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                     }
                 }
             }
-            Text(enriched.url.substringBefore("?").substringBefore("#"),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(sourceLink.substringBefore("?").substringBefore("#"),Modifier.fillMaxWidth().clickable{showLink=true}.padding(vertical=8.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(enriched.verified && !enriched.isProtected && enriched.mime?.startsWith("text/html")!=true && enriched.kind in listOf("Video","Audio","HLS","DASH")) {
                 OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null)enriched.copy(url=quality.url) else enriched.copy(url=enriched.transferUrl()))},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
             }
