@@ -1,4 +1,4 @@
-name: Android Build
+name: Velox Android and iOS
 on:
   push:
     branches: [main]
@@ -183,7 +183,7 @@ jobs:
           name: ios-launch
           path: ${{ runner.temp }}/ios-launch.png
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [build, play, ios]
     runs-on: ubuntu-latest
     permissions:
