@@ -14,6 +14,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
@@ -23,6 +26,14 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+
+internal class Optics(settings:AppSettings){
+    var blur by mutableFloatStateOf(settings.choice("glassBlur","6").toFloatOrNull()?.coerceIn(0f,24f)?:6f)
+    var refraction by mutableFloatStateOf(settings.choice("glassBend","65").toFloatOrNull()?.coerceIn(0f,100f)?:65f)
+}
+internal val LocalOptics=staticCompositionLocalOf<Optics>{error("Missing optics")}
+internal data class Backdrop(val bitmap:ImageBitmap,val origin:Offset,val bounds:IntSize)
+internal val LocalBackdrop=compositionLocalOf<Backdrop?>{null}
 
 internal val LocalGlass=staticCompositionLocalOf{true}
 internal val LocalGlassChoice=staticCompositionLocalOf<MutableState<Boolean>>{error("Missing glass preference")}
@@ -40,7 +51,8 @@ fun GlassScene(dark:Boolean,settings:AppSettings,content:@Composable BoxScope.()
         androidx.core.content.ContextCompat.registerReceiver(context,receiver,android.content.IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         onDispose{context.unregisterReceiver(receiver)}
     }
-    CompositionLocalProvider(LocalGlassChoice provides enabled,LocalGlass provides (enabled.value&&!saving&&LocalView.current.isHardwareAccelerated)){
+    val optics=remember(settings){Optics(settings)}
+    CompositionLocalProvider(LocalOptics provides optics,LocalGlassChoice provides enabled,LocalGlass provides (enabled.value&&!saving&&LocalView.current.isHardwareAccelerated)){
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background,contentColor=MaterialTheme.colorScheme.onBackground){
             Box(Modifier.fillMaxSize(),content=content)
         }
@@ -53,8 +65,17 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
     val shape=RoundedCornerShape(radius.dp)
     if(!LocalGlass.current)return clip(shape).background(tint)
     val dark=tint.luminance()<.38f
-    return shadow(elevation.dp,shape,clip=false,ambientColor=Color(0xff142b45),spotColor=Color(0xff173b60))
-        .clip(shape).background(tint.copy(alpha=opacity)).drawWithCache{
+    val image=LocalBackdrop.current
+    val useLens=image!=null&&Build.VERSION.SDK_INT>=31
+    var location by remember{mutableStateOf(Offset.Zero)}
+    var bounds by remember{mutableStateOf(IntSize.Zero)}
+    val layer=if(useLens)rememberGraphicsLayer()else null
+    val effect=if(useLens&&Build.VERSION.SDK_INT>=31)glassEffect(bounds,radius)else null
+    val tracking=if(useLens)Modifier.onGloballyPositioned{
+        location=it.positionOnScreen()
+        bounds=it.size
+    } else Modifier
+    return then(tracking).clip(shape).drawWithCache{
             val r=radius.dp.toPx().coerceAtMost(size.minDimension/2)
             val edge=Brush.linearGradient(listOf(Color.White.copy(alpha=if(dark).55f else .98f),
                 Color.White.copy(alpha=.10f),Color(0xff79b8ef).copy(alpha=.16f),Color.White.copy(alpha=.65f)),Offset.Zero,Offset(size.width,size.height))
@@ -63,6 +84,16 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
             val px=1.dp.toPx()
             val rim=Stroke(px)
             onDrawWithContent{
+                if(layer!=null&&image!=null&&size.minDimension>0f){
+                    val shift=image.origin-location
+                    layer.renderEffect=effect
+                    layer.record{
+                        drawRect(tint)
+                        translate(shift.x,shift.y){drawImage(image.bitmap,dstSize=image.bounds)}
+                    }
+                    drawLayer(layer)
+                }
+                drawRect(tint.copy(alpha=if(useLens).52f else opacity))
                 drawRect(shine)
                 drawRect(foot)
                 drawContent()
@@ -81,7 +112,7 @@ fun GlassPanel(modifier:Modifier=Modifier,radius:Int=20,content:@Composable BoxS
 // Record only Compose content, never read website pixels or capture the display.
 @Composable
 internal fun GlassHeaderScreen(header:@Composable ()->Unit,body:@Composable ColumnScope.(Modifier)->Unit){
-    if(!LocalGlass.current || Build.VERSION.SDK_INT<33){
+    if(!LocalGlass.current || Build.VERSION.SDK_INT<31){
         Column(Modifier.fillMaxSize()){
             Box(if(LocalGlass.current)Modifier.padding(8.dp).lens(28) else Modifier.fillMaxWidth()){header()}
             body(Modifier)
@@ -89,38 +120,13 @@ internal fun GlassHeaderScreen(header:@Composable ()->Unit,body:@Composable Colu
     }else RefractedHeader(header,body)
 }
 
-@androidx.annotation.RequiresApi(33)
+@androidx.annotation.RequiresApi(31)
 @Composable
 private fun RefractedHeader(header:@Composable ()->Unit,body:@Composable ColumnScope.(Modifier)->Unit){
     val scene=rememberGraphicsLayer()
-    val shader=remember{android.graphics.RuntimeShader("""
-        uniform shader source;
-        uniform float2 bounds;
-        uniform float radius;
-        half4 main(float2 p) {
-            float2 center=bounds*0.5;
-            float2 q=p-center;
-            float2 b=max(abs(q)-center+radius,0.0);
-            float dist=radius-length(b);
-            float edge=1.0-smoothstep(0.0,radius*0.72,dist);
-            float2 normal=sign(q)*b/max(length(b),1.0);
-            float2 pos=p-normal*(edge*radius*0.32);
-            return source.eval(pos);
-        }
-    """.trimIndent())}
-    var dimensions by remember{mutableStateOf(androidx.compose.ui.unit.IntSize.Zero)}
+    var dimensions by remember{mutableStateOf(IntSize.Zero)}
     val density=androidx.compose.ui.platform.LocalDensity.current
-    val effect=remember(shader,dimensions,density){
-        if(dimensions.width==0 || dimensions.height==0)null else{
-            shader.setFloatUniform("bounds",dimensions.width.toFloat(),dimensions.height.toFloat())
-            shader.setFloatUniform("radius",minOf(with(density){29.dp.toPx()},dimensions.height/2f))
-            val blur=with(density){5.dp.toPx()}
-            android.graphics.RenderEffect.createChainEffect(
-                android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"source"),
-                android.graphics.RenderEffect.createBlurEffect(blur,blur,android.graphics.Shader.TileMode.CLAMP)
-            ).asComposeRenderEffect()
-        }
-    }
+    val effect=glassEffect(dimensions,29)
     val glass=MaterialTheme.colorScheme.surface
     Box(Modifier.fillMaxSize()){
         Column(Modifier.fillMaxSize().drawWithContent{
@@ -172,5 +178,48 @@ internal fun Modifier.glassMotion():Modifier{
             val spot=Brush.radialGradient(listOf(Color.White.copy(alpha=.29f*intensity),Color.Transparent),point,size.minDimension*1.65f)
             drawRoundRect(spot,cornerRadius=CornerRadius(size.minDimension/2))
         }
+    }
+}
+
+@androidx.annotation.RequiresApi(31)
+@Composable
+private fun glassEffect(bounds:IntSize,radius:Int):androidx.compose.ui.graphics.RenderEffect?{
+    val optics=LocalOptics.current
+    val blur=with(androidx.compose.ui.platform.LocalDensity.current){optics.blur.dp.toPx()}
+    val r=with(androidx.compose.ui.platform.LocalDensity.current){radius.dp.toPx()}.coerceAtMost(minOf(bounds.width,bounds.height)/2f)
+    val bend=optics.refraction/100f
+    return remember(bounds,r,blur,bend){
+        if(r<=0f)return@remember null
+        val soft=if(blur>0f)android.graphics.RenderEffect.createBlurEffect(blur,blur,android.graphics.Shader.TileMode.CLAMP) else null
+        val lens=if(Build.VERSION.SDK_INT>=33&&bend>0f)Refraction.effect(bounds,r,bend)else null
+        when{
+            lens!=null&&soft!=null->android.graphics.RenderEffect.createChainEffect(lens,soft)
+            else->lens?:soft
+        }?.asComposeRenderEffect()
+    }
+}
+
+@androidx.annotation.RequiresApi(33)
+private object Refraction {
+    private val shader by lazy {android.graphics.RuntimeShader("""
+        uniform shader source;
+        uniform float2 bounds;
+        uniform float radius;
+        uniform float strength;
+        half4 main(float2 p) {
+            float2 q=p-bounds*0.5;
+            float2 b=max(abs(q)-bounds*0.5+radius,0.0);
+            float d=length(b);
+            float2 normal=sign(q)*b/max(d,0.001);
+            float edge=smoothstep(0.0,radius,d);
+            float2 pos=p-normal*(edge*edge*radius*strength*0.78);
+            return source.eval(clamp(pos,float2(0.5),bounds-0.5));
+        }
+    """.trimIndent())}
+    fun effect(bounds:IntSize,r:Float,bend:Float):android.graphics.RenderEffect{
+        shader.setFloatUniform("bounds",bounds.width.toFloat(),bounds.height.toFloat())
+        shader.setFloatUniform("radius",r)
+        shader.setFloatUniform("strength",bend)
+        return android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"source")
     }
 }

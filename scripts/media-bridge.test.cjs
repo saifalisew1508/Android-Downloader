@@ -64,3 +64,21 @@ scan();
 assert.equal(playlist().title,"Exact match");
 assert.equal(playlist().poster,"https://media.test/cover.jpg");
 assert.ok(!playlist().inferred);
+
+// A paused secondary player must not suppress the main title. Skip a black intro.
+doc.querySelectorAll=s=>s.startsWith("script")?[]:players;
+players.push({...main,currentSrc:"https://media.test/clip.mp4",paused:true,duration:9});
+main.currentSrc="https://media.test/634872_720p.mp4";
+main.paused=true;
+main.currentTime=0;
+main.duration=1179;
+doc.title="Lakeside trail";
+doc.createElement=()=>({getContext:()=>({drawImage(){},getImageData:()=>({data:main.currentTime?[2,2,2,255,...Array(28).fill(0),180,180,180,255]:Array(36).fill(0)})}),toDataURL:()=>"data:image/jpeg;base64,YWJj"});
+scan();
+const latest=()=>sent.flat().filter(m=>m.url===main.currentSrc).at(-1);
+assert.equal(latest().title,"Lakeside trail");
+assert.equal(latest().frame,"");
+main.currentTime=2;
+listeners.timeupdate({target:main});
+timer();
+assert.match(latest().frame,/^data:image/);

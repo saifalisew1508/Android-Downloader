@@ -503,8 +503,12 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
                 val frame=remember(enriched.thumbnailFrame){runCatching{enriched.thumbnailFrame?.substringAfter(",")?.let{android.util.Base64.decode(it,android.util.Base64.DEFAULT)}?.let{BitmapFactory.decodeByteArray(it,0,it.size)}}.getOrNull()}
                 var posterFailed by remember(enriched.thumbnail){mutableStateOf(false)}
-                if(frame!=null&&(enriched.thumbnail==null||posterFailed)) androidx.compose.foundation.Image(bitmap=frame.asImageBitmap(),contentDescription="Media thumbnail",modifier=Modifier.width(106.dp).height(72.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
-                else if(enriched.thumbnail!=null&&!posterFailed) AsyncImage(model=enriched.thumbnail,contentDescription="Media thumbnail",onError={posterFailed=true},
+                if(frame!=null) androidx.compose.foundation.Image(bitmap=frame.asImageBitmap(),contentDescription="Media thumbnail",modifier=Modifier.width(106.dp).height(72.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
+                else if(enriched.thumbnail!=null&&!posterFailed) AsyncImage(model=remember(enriched.thumbnail,enriched.request){
+                    coil.request.ImageRequest.Builder(context).data(enriched.thumbnail).size(384,256).apply{
+                        enriched.request.headers().forEach{(name,value)->addHeader(name,value)}
+                    }.build()
+                },contentDescription="Media thumbnail",onError={posterFailed=true},
                     modifier=Modifier.width(106.dp).height(72.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
                 else Surface(Modifier.width(94.dp).height(68.dp),shape=RoundedCornerShape(12.dp),
                     color=MaterialTheme.colorScheme.primary.copy(alpha=0.15f)){

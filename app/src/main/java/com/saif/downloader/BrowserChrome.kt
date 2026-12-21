@@ -21,6 +21,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -55,6 +60,10 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     var engine by remember(tab){mutableStateOf(settings.values("engine").firstOrNull()?:"Google")}
     var expanded by remember{mutableStateOf(false)}
     var view by remember{mutableStateOf<GeckoView?>(null)}
+    val homeLayer=rememberGraphicsLayer()
+    var origin by remember{mutableStateOf(Offset.Zero)}
+    var extent by remember{mutableStateOf(IntSize.Zero)}
+    val glassMenu=LocalGlass.current&&android.os.Build.VERSION.SDK_INT>=31&&dialog=="Menu"
     fun go(value:String){
         focus.clearFocus()
         browser.navigate(value,engine)
@@ -210,8 +219,11 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             }
             BackHandler{open("")}
         }
-        Box(Modifier.weight(1f).fillMaxWidth()){
-            if(home)StartPage(browser,settings,dialog,open)
+        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned{origin=it.positionOnScreen();extent=it.size}){
+            if(home)Box(if(glassMenu)Modifier.fillMaxSize().drawWithContent{
+                homeLayer.record{this@drawWithContent.drawContent()}
+                drawLayer(homeLayer)
+            }else Modifier.fillMaxSize()){StartPage(browser,settings,dialog,open)}
             else{
                 val domain=Uri.parse(tab.url).host.orEmpty().lowercase()
                 val fill=settings.flag("autofill",true)&&(!tab.privateMode||settings.flag("privateFill",false))&&domain.isNotBlank()&&
@@ -254,7 +266,23 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             }
         }
     }
-    if(dialog=="Menu")BrowserMenu(browser,settings,open)
+    if(dialog=="Menu"){
+        var backdrop by remember(tab,tab.url,extent,glassMenu){mutableStateOf<Backdrop?>(null)}
+        LaunchedEffect(tab,tab.url,extent,glassMenu,view){
+            if(!glassMenu||extent.width<=0||extent.height<=0)return@LaunchedEffect
+            val at=origin
+            val bounds=extent
+            if(home){
+                withFrameNanos{}
+                runCatching{homeLayer.toImageBitmap()}.getOrNull()?.let{backdrop=Backdrop(it,at,bounds)}
+            }else if(!tab.privateMode&&settings.flag("previews",true)){
+                view?.capturePixels()?.accept({bmp->
+                    if(bmp!=null)backdrop=Backdrop(bmp.asImageBitmap(),at,bounds)
+                },{})
+            }
+        }
+        CompositionLocalProvider(LocalBackdrop provides backdrop){BrowserMenu(browser,settings,open)}
+    }
     if(dialog=="Search settings")AlertDialog(onDismissRequest={open("")},title={Text("Default search engine")},text={
         Column{searchEngines.keys.forEach{name->TextButton(onClick={settings.save("engine",listOf(name));engine=name;open("")}){Text(name)}}}
     },confirmButton={TextButton(onClick={open("")}){Text("Cancel")}})
@@ -417,9 +445,10 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
     val site=validatedUrl(tab.url)!=null
     val colors=MaterialTheme.colorScheme
     var more by remember{mutableStateOf(false)}
+    var firstAddon by remember{mutableStateOf<org.mozilla.geckoview.WebExtension?>(null)}
     var extensions by remember{mutableStateOf("")}
     LaunchedEffect(browser){
-        browser.controller.list().accept({list->extensions=list.orEmpty().filter{it.metaData?.enabled==true&&it.id!="media-bridge@android-downloader.local"}.joinToString(", "){it.metaData?.name?:it.id}},{})
+        browser.controller.list().accept({list->firstAddon=list.orEmpty().firstOrNull{it.metaData?.enabled==true&&it.id!="media-bridge@android-downloader.local"};extensions=list.orEmpty().filter{it.metaData?.enabled==true&&it.id!="media-bridge@android-downloader.local"}.joinToString(", "){it.metaData?.name?:it.id}},{})
     }
     @Composable fun RowScope.action(icon:ImageVector,name:String,enabled:Boolean=true,click:()->Unit){
         Column(Modifier.weight(1f).glassMotion().clickable(enabled=enabled,onClick=click).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
@@ -431,8 +460,8 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
     }
     @Composable fun entry(icon:ImageVector,name:String,detail:String="",click:()->Unit={open(name)}){
         Row(Modifier.fillMaxWidth().glassMotion().clickable(onClick=click).padding(horizontal=17.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
-            Icon(icon,null,tint=colors.onSurfaceVariant)
-            Column(Modifier.weight(1f).padding(start=16.dp)){
+            if(name=="Extensions"&&firstAddon!=null)AddonIcon(firstAddon) else Icon(icon,null,tint=colors.onSurfaceVariant)
+            Column(Modifier.weight(1f).padding(start=if(name=="Extensions"&&firstAddon!=null)0.dp else 16.dp)){
                 Text(name,style=MaterialTheme.typography.titleMedium)
                 if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
@@ -440,9 +469,9 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
             if(name=="More")Icon(if(more)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
         }
     }
-    ModalBottomSheet(onDismissRequest={open("")},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=if(LocalGlass.current)colors.background.copy(alpha=.94f)else colors.background){
+    ModalBottomSheet(onDismissRequest={open("")},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=if(LocalBackdrop.current!=null)colors.background.copy(alpha=.78f)else colors.background){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=10.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            if(!site&&!context.getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))Row(Modifier.fillMaxWidth().lens(24).clickable{defaultBrowser(context)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+            if(!site&&!context.getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))Row(Modifier.fillMaxWidth().glassMotion().lens(24).clickable{defaultBrowser(context)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){
                     Text("Make Velox your default",style=MaterialTheme.typography.titleMedium)
                     Text("Open links in Velox",style=MaterialTheme.typography.bodySmall)

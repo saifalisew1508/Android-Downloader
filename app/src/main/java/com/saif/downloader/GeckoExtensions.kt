@@ -13,6 +13,40 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import org.mozilla.geckoview.*
 import android.app.AlertDialog
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val addonArt=java.util.concurrent.ConcurrentHashMap<String,String>()
+
+@Composable
+internal fun AddonIcon(extension:WebExtension?,slug:String?=null){
+    var bitmap by remember(extension){mutableStateOf<android.graphics.Bitmap?>(null)}
+    val size=Modifier.size(32.dp)
+    LaunchedEffect(extension){
+        extension?.metaData?.icon?.getBitmap(96)?.accept({bitmap=it},{})
+    }
+    val url by produceState<String?>(null,slug){
+        if(slug!=null)value=addonArt[slug]?:withContext(Dispatchers.IO){
+            runCatching{
+                val connection=java.net.URL("https://addons.mozilla.org/api/v5/addons/addon/$slug/").openConnection()
+                connection.connectTimeout=5000
+                connection.readTimeout=5000
+                val json=connection.getInputStream().bufferedReader().use{it.readText()}
+                org.json.JSONObject(json).optString("icon_url").takeIf{it.startsWith("https://")}?.also{addonArt[slug]=it}
+            }.getOrNull()
+        }
+    }
+    val image=bitmap
+    when{
+        image!=null->androidx.compose.foundation.Image(image.asImageBitmap(),null,size)
+        url!=null->coil.compose.SubcomposeAsyncImage(model=url,contentDescription=null,modifier=size,
+            loading={Icon(Icons.Default.Settings,null)},error={Icon(Icons.Default.Settings,null)})
+        else->Icon(Icons.Default.Settings,null,size)
+    }
+    Spacer(Modifier.width(12.dp))
+}
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +105,7 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
                 GlassPanel(Modifier.fillMaxWidth()){
                     Column(Modifier.padding(12.dp)){
                         Row(verticalAlignment=Alignment.CenterVertically){
+                            AddonIcon(ext)
                             Column(Modifier.weight(1f)){Text(meta?.name?:ext.id);Text(meta?.version.orEmpty(),style=MaterialTheme.typography.bodySmall)}
                             Switch(checked=meta?.enabled==true,enabled=!busy,onCheckedChange={enabled->
                                 busy=true
@@ -86,7 +121,7 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
             }
             item{Text("Recommended",style=MaterialTheme.typography.titleLarge)}
             items(listOf("uBlock Origin" to "ublock-origin","Ghostery" to "ghostery","AdGuard AdBlocker" to "adguard-adblocker","Dark Reader" to "darkreader","Privacy Badger" to "privacy-badger17","Video Background Play Fix" to "video-background-play-fix","ClearURLs" to "clearurls","Decentraleyes" to "decentraleyes")){(name,slug)->
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f));IconButton(enabled=!busy&&installed.none{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},onClick={install("https://addons.mozilla.org/firefox/downloads/latest/"+slug+"/latest.xpi")}){Icon(Icons.Default.Add,"Install "+name)}}
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){AddonIcon(installed.firstOrNull{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},slug);Text(name,Modifier.weight(1f));IconButton(enabled=!busy&&installed.none{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},onClick={install("https://addons.mozilla.org/firefox/downloads/latest/"+slug+"/latest.xpi")}){Icon(Icons.Default.Add,"Install "+name)}}
             }
             item{
                 var xpi by remember{mutableStateOf("")}

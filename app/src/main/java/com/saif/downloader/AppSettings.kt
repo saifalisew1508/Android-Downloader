@@ -150,6 +150,21 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 PreferenceRow("Liquid Glass","Spring motion, touch highlights and glass edges. Paused in Battery Saver.",glass.value,{
                     glass.value=it;settings.setFlag("liquid",it)
                 })
+                if(glass.value){
+                    val optics=LocalOptics.current
+                    val api=android.os.Build.VERSION.SDK_INT
+                    Text("Blur · "+optics.blur.toInt()+" dp")
+                    Slider(value=optics.blur,onValueChange={optics.blur=it.toInt().toFloat()},valueRange=0f..24f,steps=23,
+                        enabled=api>=31,onValueChangeFinished={settings.choose("glassBlur",optics.blur.toInt().toString())})
+                    Text("Refraction · "+optics.refraction.toInt()+"%")
+                    Slider(value=optics.refraction,onValueChange={optics.refraction=it.toInt().toFloat()},valueRange=0f..100f,
+                        enabled=api>=33,onValueChangeFinished={settings.choose("glassBend",optics.refraction.toInt().toString())})
+                    if(api<33)Text("Blur requires Android 12. Refraction requires Android 13.",style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={
+                        optics.blur=6f;optics.refraction=65f
+                        settings.choose("glassBlur","6");settings.choose("glassBend","65")
+                    }){Text("Reset glass effects")}
+                }
                 HorizontalDivider()
                 Text("Appearance",style=MaterialTheme.typography.titleLarge)
                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {

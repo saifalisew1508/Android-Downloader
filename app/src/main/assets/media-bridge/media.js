@@ -12,16 +12,26 @@
     if (v.readyState < 2 || !v.videoWidth || !v.videoHeight) return "";
     const key = [v.currentSrc, v.videoHeight].join("#");
     const old = frames.get(v);
-    if (old?.key === key) return old.jpeg;
+    if (old?.key === key && (old.jpeg || old.tries>=5 || Math.abs(old.time-v.currentTime)<0.7)) return old.jpeg;
     let jpeg = "";
     try {
       const c = document.createElement("canvas");
       c.width = 192;
       c.height = Math.min(240, Math.max(1, Math.round(192 * v.videoHeight / v.videoWidth)));
-      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      const ctx=c.getContext("2d",{willReadFrequently:true});
+      ctx.drawImage(v,0,0,c.width,c.height);
+      if(ctx.getImageData){
+        const pixels=ctx.getImageData(0,0,c.width,c.height).data;
+        let lo=255,hi=0;
+        for(let i=0;i<pixels.length;i+=32){
+          const light=(pixels[i]+2*pixels[i+1]+pixels[i+2])/4;
+          lo=Math.min(light,lo);hi=Math.max(light,hi);
+        }
+        if(hi-lo<12 || hi<20)throw Error("Blank frame");
+      }
       jpeg = c.toDataURL("image/jpeg", 0.74);
     } catch { /* An origin-restricted canvas cannot be exported. */ }
-    frames.set(v, {key, jpeg});
+    frames.set(v, {key, jpeg,time:v.currentTime,tries:old?.key===key?old.tries+1:1});
     return jpeg;
   }
   function titleOf(...values) {
@@ -51,7 +61,7 @@
     return found;
   }
   let lastPage=document.baseURI, since=0;
-  let queued=false;
+  let queued=false, pageInfo="";
   function schedule(){
     if(queued || document.hidden)return;
     queued=true;
@@ -63,7 +73,7 @@
     if(lastPage!==document.baseURI){
       lastPage=document.baseURI;
       since=(performance.now?.()||0)-1500;
-      sent.clear();
+      sent.clear();pageInfo="";
     }
     const objects=videoObjects();
     const unique=objects.length===1?objects[0]:null;
@@ -75,13 +85,22 @@
       absolute(session?.artwork?.[0]?.src)||absolute(document.querySelector('link[rel="image_src"]')?.href);
     const players = [...document.querySelectorAll("video,audio")];
     const eligible=players.filter(v=>!v.mediaKeys&&!v.closest("[data-ad-slot],[data-ad-client],.video-ad,.ad-container,ins.adsbygoogle"));
+    if(typeof window!=="undefined" && window===window.top){
+      const current=JSON.stringify([document.URL,title,poster]);
+      if(current!==pageInfo){
+        pageInfo=current;
+        browser.runtime.sendNativeMessage("downloader",{pageTitle:title,pagePoster:poster,pageUrl:document.URL}).catch(()=>{pageInfo=""});
+      }
+    }
     const playing=eligible.filter(v=>!v.paused&&v.readyState>=1);
-    const main=playing.length===1?playing[0]:eligible.length===1?eligible[0]:null;
+    const ranked=eligible.filter(v=>v.videoWidth).sort((a,b)=>(b.duration||0)-(a.duration||0));
+    const main=playing.length===1?playing[0]:eligible.length===1?eligible[0]:
+      ranked.length && (ranked[0].duration||0)>2*(ranked[1]?.duration||0)?ranked[0]:null;
     function describe(v,exact){
       const local=v?.closest?.('figure')?.querySelector?.('figcaption')?.textContent;
       return {
-        title:titleOf(exact?.title,v?.title,v?.getAttribute?.("data-title"),local,v===main?title:""),
-        poster:absolute(v?.poster||v?.dataset?.poster)||exact?.poster||(v===main?poster:"")
+        title:titleOf(exact?.title,v?.title,v?.getAttribute?.("data-title"),local,v===main||(!main&&v.duration>=60)?title:""),
+        poster:exact?.poster||((v===main||(!main&&v.duration>=60))?poster:"")||absolute(v?.poster||v?.dataset?.poster)
       };
     }
     const hint=main?{...describe(main,objects.find(o=>o.url&&o.url===absolute(main.currentSrc))),
@@ -151,6 +170,10 @@
   if(typeof MutationObserver!=="undefined"&&document.head){
     new MutationObserver(schedule).observe(document.head,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["content"]});
   }
+  document.addEventListener("timeupdate",e=>{
+    const f=frames.get(e.target);
+    if(f&&!f.jpeg&&f.tries<5&&Math.abs(f.time-e.target.currentTime)>=0.7)schedule();
+  },true);
   setInterval(scan,10000);
   for (const event of ["loadedmetadata","loadeddata","playing","resize"]) document.addEventListener(event,schedule,true);
   scan();

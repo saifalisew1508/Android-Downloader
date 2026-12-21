@@ -42,6 +42,8 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
     var generation=0
     var scrolled=0
     var hideToolbar by mutableStateOf(false)
+    var pageTitle by mutableStateOf("")
+    var pagePoster by mutableStateOf<String?>(null)
     var highlights by mutableStateOf("")
 }
 
@@ -110,6 +112,13 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 val page=validatedUrl(sender.url.orEmpty())?:return null
                 if(tab.url.isBlank())return null
                 if(message.has("highlights")&&page==tab.url){tab.highlights=message.optString("highlights").take(1400);return null}
+                if(message.has("pageTitle")){
+                    if(page.substringBefore("#")==tab.url.substringBefore("#") && message.optString("pageUrl").substringBefore("#")==page.substringBefore("#")){
+                        tab.pageTitle=message.optString("pageTitle").take(160)
+                        tab.pagePoster=validatedUrl(message.optString("pagePoster"))
+                    }
+                    return null
+                }
                 val array=message.optJSONArray("media")?:return null
                 for(i in 0 until array.length()){
                     val item=array.optJSONObject(i)?:continue
@@ -124,17 +133,26 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     val media=MediaLinkResult(link,type,inferred=item.optBoolean("inferred"),hintSeconds=item.optDouble("hintSeconds").takeIf{it.isFinite()&&it>0},title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
                     val key=link+":"+(height?:0)
                     // Replace the early no-metadata observation rather than duplicating it.
-                    if(height!=null)tab.sources.remove(link+":0")
+                    val previous=tab.sources[key]?:if(height!=null)tab.sources.remove(link+":0") else null
                     if(height==null&&tab.sources.values.any{it.url==link&&it.height!=null})continue
                     if(!media.playback&&tab.sources[key]?.playback==true)continue
-                    if(tab.sources[key]!=media)tab.sources[key]=media
+                    val merged=if(previous==null)media else media.copy(
+                        title=media.title.takeUnless{it==mediaFileTitle(link)}?:previous.title,
+                        thumbnail=poster?:previous.thumbnail,thumbnailFrame=frame?:previous.thumbnailFrame)
+                    if(tab.sources[key]!=merged)tab.sources[key]=merged
                 }
                 return null
             }
         },"downloader")
     }
     fun newTab(url:String="",privateMode:Boolean=false){
-        if(tabs.size>=20)return
+        createTab(url,privateMode,false)
+    }
+    private fun createTab(url:String,privateMode:Boolean,fromWindow:Boolean):GeckoSession?{
+        if(tabs.size>=20){
+            android.widget.Toast.makeText(context,"Close a tab to open another",0).show()
+            return null
+        }
         val session=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(privateMode).build())
         session.settings.setUseTrackingProtection(settings.choice("protection","Standard")!="Off")
         val tab=GeckoTab(session,url,privateMode)
@@ -146,9 +164,16 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             }
         }
         session.navigationDelegate=object:GeckoSession.NavigationDelegate{
+            override fun onNewSession(session:GeckoSession,uri:String):GeckoResult<GeckoSession>?{
+                if(closed||tab!==tabs.getOrNull(selected))return null
+                if(uri.isNotBlank()&&uri!="about:blank"&&validatedUrl(uri)==null)return null
+                // Gecko opens the child itself and preserves the target window relationship.
+                val child=createTab(uri.takeUnless{it=="about:blank"}.orEmpty(),privateMode,true)?:return null
+                return GeckoResult.fromValue(child)
+            }
             override fun onLocationChange(session:GeckoSession,url:String?,perms:MutableList<GeckoSession.PermissionDelegate.ContentPermission>,hasUserGesture:Boolean){
                 val next=url?.takeUnless{it=="about:blank"}.orEmpty()
-                if(tab.url!=next){tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
+                if(tab.url!=next){tab.pageTitle="";tab.pagePoster=null;tab.title="";tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
                 tab.url=next
                 if(!privateMode&&settings.historyEnabled&&validatedUrl(next)!=null&&(settings.searchHistory||searchEngines.values.none{next.startsWith(it)}))settings.save("history",listOf(next)+settings.values("history"))
                 persist()
@@ -169,15 +194,18 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         }
         tabs.add(tab);selected=tabs.lastIndex
         extension?.let{attachBridge(tab,it)}
-        session.open(runtime)
-        if(url.isNotBlank())session.loadUri(url)
+        if(!fromWindow){
+            session.open(runtime)
+            if(url.isNotBlank())session.loadUri(url)
+        }
         persist()
+        return session
     }
     fun navigate(value:String,engine:String=settings.values("engine").firstOrNull()?:"Google"){
         val input=value.trim();if(input.isEmpty())return
         val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: (searchEngines[engine]?:searchEngines.getValue("Google"))+Uri.encode(input)
         if(!current.privateMode&&settings.searchHistory&&searchEngines.values.any{target.startsWith(it)})settings.save("searches",listOf(input)+settings.values("searches"))
-        current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url=target;current.session.loadUri(target);persist()
+        current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.pageTitle="";current.pagePoster=null;current.title="";current.url=target;current.session.loadUri(target);persist()
     }
     fun home(){current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
     fun reload(){current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
@@ -305,7 +333,13 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
                     val mismatch=item.inferred&&seconds!=null&&hint!=null&&kotlin.math.abs(seconds-hint)>maxOf(3.0,seconds*.02)
                     val display=when{
                         mismatch->item.copy(title=mediaFileTitle(item.url),thumbnail=null,thumbnailFrame=null)
-                        item.inferred&&item.title==mediaFileTitle(item.url)&&tab.title.isNotBlank()&&!tab.title.startsWith("http",true)->item.copy(title=tab.title.take(160))
+                        item.playback||item.inferred||item.playerFile->{
+                            val fallback=tab.pageTitle.ifBlank{tab.title}.trim().take(160)
+                            val usable=fallback.isNotBlank()&&!fallback.startsWith("http",true)&&fallback!=mediaFileTitle(item.url)
+                            val generic=item.title.isBlank()||item.title==mediaFileTitle(item.url)||item.title.lowercase() in listOf("player","video","video player")
+                            item.copy(title=if(generic&&usable)fallback else item.title,
+                                thumbnail=if(generic)tab.pagePoster?:item.thumbnail else item.thumbnail?:tab.pagePoster)
+                        }
                         else->item
                     }
                     MediaResultCard(display,{dialog="";onVerifiedDownload(it)},{preview=it;dialog=""},{url,title,request->dialog="";onStream(url,title,request)})}
