@@ -69,13 +69,14 @@ internal object PlayerFiles {
             val dest=createOutput(context,location,name,mime)
             var complete=false
             try{
-                store.update(id){it.put("output",dest.toString()).put("title",name).put("mime",mime).put("total",expected?:-1L).put("detail","Downloading")}
+                store.update(id){it.put("validator",response.resumeValidator()).put("output",dest.toString()).put("title",name).put("mime",mime).put("total",expected?:-1L).put("detail","Downloading")}
                 var n=0L
                 var last=0L
                 checkNotNull(resolver.openOutputStream(dest,"wt")).use{out->
                     val bytes=ByteArray(65536)
                     while(true){
                         currentCoroutineContext().ensureActive()
+                        LiveTransfers.beforeRead(id)
                         val count=input.read(bytes)
                         if(count<0)break
                         out.write(bytes,0,count)
@@ -92,7 +93,7 @@ internal object PlayerFiles {
                 finishOutput(context,dest)
                 store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",n).put("total",n).put("detail","")}
                 complete=true
-            }finally{if(!complete)runCatching{removeOutput(context,dest)}}
+            }finally{if(!complete && store.get(id)?.optString("output").isNullOrBlank())runCatching{removeOutput(context,dest)}}
         }
     }
 }

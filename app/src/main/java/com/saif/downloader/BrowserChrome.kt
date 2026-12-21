@@ -57,7 +57,7 @@ internal val searchEngines=linkedMapOf(
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:String,open:(String)->Unit){
     val tab=browser.current
-    val home=tab.url.isBlank()
+    val home=tab.surface==TabSurface.HOME
     val colors=MaterialTheme.colorScheme
     val dark=colors.background.luminance()<0.45f
     val context=LocalContext.current
@@ -88,8 +88,29 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     var editing by remember(tab){mutableStateOf(false)}
     LaunchedEffect(tab,tab.url,editing){if(!editing)address=tab.url}
     LaunchedEffect(browser.focusAddress){if(browser.focusAddress&&dialog.isNotEmpty())open("")}
-    if(dialog=="Tabs"){
-        LaunchedEffect(Unit){editing=false}
+    val allowPreview=settings.flag("previews",true) && !home && !tab.privateMode
+    var reveal by remember(tab,dialog){mutableStateOf(false)}
+    LaunchedEffect(tab,view,tab.url,tab.captureVersion,allowPreview,dialog=="Tabs"){
+        if(dialog=="Tabs")return@LaunchedEffect
+        if(!allowPreview)return@LaunchedEffect
+        kotlinx.coroutines.delay(550)
+        view?.let{takeTabPreview(it,tab,browser)}
+        if(tab.previewImage==null){
+            kotlinx.coroutines.delay(1400)
+            view?.let{takeTabPreview(it,tab,browser)}
+        }
+    }
+    LaunchedEffect(tab,dialog){
+        if(dialog=="Tabs"){
+            editing=false
+            if(allowPreview && view!=null){
+                view?.let{takeTabPreview(it,tab,browser){reveal=true}}
+                kotlinx.coroutines.delay(180)
+            }
+            reveal=true
+        }
+    }
+    if(dialog=="Tabs" && reveal){
         TabGrid(browser,settings.flag("previews",true),settings,open){open("")}
         return
     }
@@ -106,6 +127,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     }
     BackHandler(editing){focus.clearFocus();address=tab.url}
     if(!home&&dialog.isEmpty()&&settings.flag("shake",false))ShakeSummary{open("Summary")}
+    PageTools(browser,settings,dialog){open("")}
     if(dialog=="Summary")AlertDialog(onDismissRequest={open("")},title={Text("Page highlights")},text={
         Text(tab.highlights.ifBlank{"No article text found on this page."},Modifier.verticalScroll(rememberScrollState()))
     },confirmButton={TextButton(onClick={open("")}){Text("Close")}})
@@ -194,10 +216,6 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 else->Icons.Default.Add
             },shortcut,tint=tint)}
             IconButton(onClick={
-                val page=tab.url
-                if(!home&&!tab.privateMode&&settings.flag("previews",true))view?.capturePixels()?.accept({image->
-                    if(image!=null&&tab in browser.tabs&&page==tab.url)tab.previewImage=android.graphics.Bitmap.createScaledBitmap(image,240,(240f*image.height/image.width).toInt().coerceIn(1,480),true)
-                },{})
                 open("Tabs")
             },modifier=Modifier.semantics{contentDescription="Tabs"}){
                 Text(browser.tabs.count{it.privateMode==tab.privateMode}.toString(),Modifier.border(1.8.dp,tint,RoundedCornerShape(6.dp)).padding(horizontal=7.dp),color=tint,style=MaterialTheme.typography.labelLarge)
@@ -269,6 +287,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                         v.importantForAutofill=if(fill)android.view.View.IMPORTANT_FOR_AUTOFILL_YES else android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                     },
                     onRelease={it.leaveToolbar={};it.beforeSwitch();it.releaseSession();if(view===it)view=null})
+                if(tab.url.isBlank())LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
                 if(tab.sources.isNotEmpty()&&settings.flag("floating",true))MediaHandle(tab.sources.size){open("Find media")}
             }
         }
@@ -431,18 +450,35 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
             val visible=browser.tabs.filter{it.privateMode==privateMode&&(it.title+" "+it.url).contains(filter,true)}
             if(visible.isEmpty())Text(if(filter.isNotBlank())"No matching tabs" else if(privateMode)"No private tabs" else "No open tabs",Modifier.padding(24.dp))
             LazyVerticalGrid(if(list)GridCells.Fixed(1)else GridCells.Adaptive(148.dp),verticalArrangement=Arrangement.spacedBy(14.dp),horizontalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(16.dp)){
-                items(visible){item->
+                items(visible,key={it.previewKey}){item->
                     val active=item==browser.current
                     Surface(onClick={browser.activate(item);close()},shape=RoundedCornerShape(16.dp),border=if(active)BorderStroke(3.dp,colors.primary)else null,color=colors.surface,shadowElevation=2.dp){
                         Column{
                             Row(verticalAlignment=Alignment.CenterVertically){
-                                Text(item.title.ifBlank{item.url.ifBlank{"New tab"}},Modifier.weight(1f).padding(start=12.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                                val domain=Uri.parse(item.url).host.orEmpty().removePrefix("www.")
+                                Column(Modifier.weight(1f).padding(start=12.dp,top=7.dp,bottom=7.dp)){
+                                    Text(item.title.ifBlank{item.pageTitle.ifBlank{domain.ifBlank{if(item.surface==TabSurface.HOME)"New tab" else "Opening page…"}}},maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                                    if(domain.isNotBlank())Text(domain,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                                }
                                 IconButton(onClick={browser.closeTab(browser.tabs.indexOf(item))}){Icon(Icons.Default.Close,"Close tab",Modifier.size(18.dp))}
                             }
                             if(!list)Box(Modifier.fillMaxWidth().aspectRatio(1.06f).background(colors.background),contentAlignment=Alignment.Center){
                                 val image=item.previewImage
-                                if(image!=null&&previews&&!privateMode)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
-                                else if(privateMode)Icon(Icons.Default.Lock,null)else coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                                if(image!=null&&previews&&!privateMode)Image(image.asImageBitmap(),"Page preview",Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+                                else if(privateMode)Icon(Icons.Default.Lock,"Private tab")
+                                else if(item.surface==TabSurface.HOME)coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                                else if(item.url.isBlank())Text("Opening page…")
+                                else {
+                                    val uri=Uri.parse(item.url)
+                                    val site=uri.host.orEmpty().removePrefix("www.")
+                                    Column(Modifier.fillMaxWidth().padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                                        Surface(shape=CircleShape,color=colors.primaryContainer){
+                                            Text(site.take(1).uppercase().ifBlank{"V"},Modifier.padding(horizontal=15.dp,vertical=8.dp),style=MaterialTheme.typography.titleLarge)
+                                        }
+                                        Text(site,Modifier.padding(top=5.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                                        Text(uri.lastPathSegment.orEmpty().replace('-', ' '),maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
                         }
                     }
@@ -463,10 +499,16 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
     val site=validatedUrl(tab.url)!=null
     val colors=MaterialTheme.colorScheme
     var more by remember{mutableStateOf(false)}
+    var expandedAddons by remember{mutableStateOf(false)}
+    var available by remember{mutableStateOf<List<org.mozilla.geckoview.WebExtension>>(emptyList())}
     var firstAddon by remember{mutableStateOf<org.mozilla.geckoview.WebExtension?>(null)}
     var extensions by remember{mutableStateOf("")}
     LaunchedEffect(browser){
-        browser.controller.list().accept({list->firstAddon=list.orEmpty().firstOrNull{it.metaData?.enabled==true&&it.id!="media-bridge@android-downloader.local"};extensions=list.orEmpty().filter{it.metaData?.enabled==true&&it.id!="media-bridge@android-downloader.local"}.joinToString(", "){it.metaData?.name?:it.id}},{})
+        browser.controller.list().accept({list->
+            available=list.orEmpty().filter{it.metaData?.enabled==true && it.id!="media-bridge@android-downloader.local" && (!tab.privateMode || it.metaData?.allowedInPrivateBrowsing==true)}
+            firstAddon=available.firstOrNull()
+            extensions=available.joinToString(", "){it.metaData?.name?:it.id}
+        },{})
     }
     @Composable fun RowScope.action(icon:ImageVector,name:String,enabled:Boolean=true,click:()->Unit){
         Column(Modifier.weight(1f).glassMotion().clickable(enabled=enabled,onClick=click).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
@@ -484,6 +526,10 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
                 if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
             if(name=="Desktop site")Text(if(tab.desktop)"On" else "Off")
+            if(name=="Extensions" && available.isNotEmpty()){
+                Text(available.size.toString())
+                Icon(if(expandedAddons)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
+            }
             if(name=="More")Icon(if(more)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
         }
     }
@@ -513,14 +559,47 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
                         browser.reload();open("")
                     }
                 }
-                entry(Icons.Default.Settings,"Extensions",extensions)
+                entry(Icons.Default.Settings,"Extensions",extensions){
+                    if(available.isEmpty() || !site){browser.manageId="";open("Extensions")}else expandedAddons=!expandedAddons
+                }
+                if(expandedAddons){
+                    available.forEach{ext->
+                        val command=browser.addons.action(ext,tab.session)
+                        fun manage(){browser.manageId=ext.id;open("Extensions")}
+                        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                            Row(Modifier.weight(1f).clickable{
+                                if(command==null)manage() else {open("");command.click()}
+                            }.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                                AddonIcon(ext)
+                                Text(ext.metaData?.name?:ext.id,Modifier.weight(1f))
+                                command?.badgeText?.takeIf{it.isNotBlank()}?.let{Text(it,color=colors.primary)}
+                            }
+                            IconButton(onClick={manage()}){Icon(Icons.Default.Settings,"Extension settings")}
+                        }
+                    }
+                    entry(Icons.Default.Settings,"Manage extensions"){browser.manageId="";open("Extensions")}
+                }
                 if(site)entry(Icons.Default.MoreVert,"More"){more=!more}
                 if(more){
                     entry(Icons.Default.Add,"New tab"){browser.newTab();open("")}
                     entry(Icons.Default.Lock,"Private tab"){browser.newTab(privateMode=true);open("")}
                     entry(Icons.Default.Home,"Home"){browser.home();open("")}
                     entry(Icons.Default.Lock,"Secure DNS")
-                    if(site)entry(Icons.Default.PlayArrow,"Find media")
+                    if(site){
+                        entry(Icons.Default.Edit,"Translate page")
+                        entry(Icons.Default.List,"Summarize page"){open("Summary")}
+                        entry(Icons.Default.Warning,"Report broken site"){open("Report site")}
+                        entry(Icons.Default.Star,"Add to shortcuts"){
+                            settings.save("shortcuts",listOf(tab.url)+settings.values("shortcuts"))
+                            android.widget.Toast.makeText(context,"Shortcut saved",0).show();open("")
+                        }
+                        entry(Icons.Default.Home,"Add app to Home screen"){open("Pin page")}
+                        entry(Icons.Default.Add,"Save to collection"){open("Collections")}
+                        entry(Icons.Default.ArrowForward,"Open in app"){open("External app")}
+                        entry(Icons.Default.KeyboardArrowDown,"Save as PDF"){open("Save PDF")}
+                        entry(Icons.Default.List,"Print")
+                        entry(Icons.Default.PlayArrow,"Find media")
+                    }else entry(Icons.Default.List,"Collections")
                     entry(Icons.Default.List,"Files")
                     entry(Icons.Default.Refresh,"Legacy browser")
                 }
@@ -544,4 +623,29 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
             }
         }
     }
+}
+
+private fun takeTabPreview(view:GeckoView,tab:GeckoTab,browser:GeckoBrowser,done:()->Unit={}){
+    if(tab.privateMode || tab.url.isBlank() || view.session!==tab.session || !view.isAttachedToWindow || view.width<2){
+        done();return
+    }
+    val url=tab.url
+    val generation=tab.generation
+    val serial=++tab.snapshotSerial
+    runCatching{
+        view.capturePixels().accept({frame->
+            try{
+                if(frame!=null && tab in browser.tabs && tab.url==url && generation==tab.generation &&
+                    serial==tab.snapshotSerial && view.session===tab.session && frame.width>1){
+                    val h=minOf(frame.height,frame.width)
+                    val thumb=android.graphics.Bitmap.createBitmap(320,(320L*h/frame.width).toInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(thumb).drawBitmap(frame,android.graphics.Rect(0,0,frame.width,h),
+                        android.graphics.Rect(0,0,thumb.width,thumb.height),android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                    val first=thumb.getPixel(0,0)
+                    if((0 until thumb.height step 6).any{y->(0 until thumb.width step 6).any{x->thumb.getPixel(x,y)!=first}})tab.previewImage=thumb
+                }
+            }catch(_:RuntimeException){ /* Keep the last useful frame during surface replacement. */ }
+            finally{done()}
+        },{done()})
+    }.onFailure{done()}
 }

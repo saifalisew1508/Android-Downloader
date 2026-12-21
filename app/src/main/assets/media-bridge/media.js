@@ -88,10 +88,11 @@
     const players = [...document.querySelectorAll("video,audio")];
     const eligible=players.filter(v=>!v.mediaKeys&&!v.closest("[data-ad-slot],[data-ad-client],.video-ad,.ad-container,ins.adsbygoogle"));
     if(typeof window!=="undefined" && window===window.top){
-      const current=JSON.stringify([document.URL,title,poster]);
+      const icon=absolute(document.querySelector('link[rel~="icon"]')?.href);
+      const current=JSON.stringify([document.URL,title,poster,icon]);
       if(current!==pageInfo){
         pageInfo=current;
-        browser.runtime.sendNativeMessage("downloader",{pageTitle:title,pagePoster:poster,pageUrl:document.URL}).catch(()=>{pageInfo=""});
+        browser.runtime.sendNativeMessage("downloader",{pageTitle:title,pageIcon:icon,pagePoster:poster,pageUrl:document.URL}).catch(()=>{pageInfo=""});
       }
     }
     const playing=eligible.filter(v=>!v.paused&&v.readyState>=1);
@@ -185,9 +186,14 @@
     // Chunk native messages without discarding any additional candidates.
     for (let i=0; i<media.length; i+=8) {
       const batch=media.slice(i,i+8);
-      browser.runtime.sendNativeMessage("downloader",{media:batch}).catch(()=>{
+      const publish=()=>browser.runtime.sendNativeMessage("downloader",{media:batch}).catch(()=>{
         for (const item of batch) sent.delete(item.url);
       });
+      if(browser.runtime.sendMessage && batch.some(v=>v.playback)){
+        browser.runtime.sendMessage({mediaLengths:batch.map(v=>v.url)}).then(lengths=>{
+          batch.forEach((v,i)=>{if(lengths?.[i]>0)v.bytes=lengths[i]});
+        }).catch(()=>{}).finally(publish);
+      }else publish();
     }
   }
   // Coalesce player events. Background documents catch up once when visible.

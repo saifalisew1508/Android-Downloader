@@ -31,6 +31,7 @@ jobs:
         with:
           gradle-version: '9.6.0'
       - run: node scripts/media-bridge.test.cjs
+      - run: node scripts/sizes-test.cjs
       - run: gradle :app:assembleDebug :app:testDebugUnitTest -PdeviceApks --no-daemon
       - if: github.event_name == 'workflow_dispatch'
         run: gradle :app:assembleDebugAndroidTest --no-daemon
@@ -96,6 +97,7 @@ jobs:
           bt() { java -jar "$RUNNER_TEMP/bundletool.jar" "$@"; }
           bundle=app/build/outputs/bundle/release/app-release.aab
           bt validate --bundle="$bundle"
+          python3 scripts/verify-play.py "$bundle"
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias test -storepass android -keypass android -keyalg RSA -dname CN=Test -validity 2
           bt build-apks --bundle="$bundle" --output=test.apks --ks="$RUNNER_TEMP/test.jks" --ks-key-alias=test --ks-pass=pass:android --key-pass=pass:android
           bt get-size total --apks=test.apks --dimensions=ABI | tee sizes.csv
@@ -163,3 +165,48 @@ jobs:
           name: android-downloader-emulator-diagnostics
           path: diagnostics/
           if-no-files-found: warn
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: velox-ios
+          path: ios/dist/*
+          if-no-files-found: error
+      - name: Launch the app on an iPhone simulator
+        run: bash ios/smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-launch
+          path: ${{ runner.temp }}/ios-launch.png
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, play, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: velox-versioned-releases
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Publish this version once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VELOX_KEYSTORE_B64: ${{ secrets.VELOX_KEYSTORE_B64 }}
+          VELOX_KEY_ALIAS: ${{ secrets.VELOX_KEY_ALIAS }}
+          VELOX_STORE_PASSWORD: ${{ secrets.VELOX_STORE_PASSWORD }}
+          VELOX_KEY_PASSWORD: ${{ secrets.VELOX_KEY_PASSWORD }}
+        run: bash scripts/publish.sh
