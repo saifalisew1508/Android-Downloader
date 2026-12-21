@@ -94,9 +94,12 @@ class MainActivity : ComponentActivity() {
             fun queue(link:String,title:String?=null,request:MediaRequestContext=MediaRequestContext(),direct:MediaLinkResult?=null){
                 if(title==null&&direct?.playerFile!=true&&mediaSuffix(link)!="m3u8"&&offerManager(link))return
                 appScope.launch {
-                    val source=if(geckoEnabled)gecko.value.current.url else browser.url
+                    val tab=if(geckoEnabled)gecko.value.current else null
+                    val source=tab?.url?:browser.url
+                    val icon=tab?.favicon
                     try {withContext(Dispatchers.IO){
                         val jobId=if(direct?.playerFile==true)engine.enqueuePlayer(direct)else if(title!=null)engine.enqueueStream(link,title,request)else engine.enqueue(link,direct?.request?:request,direct?.title,direct?.mime)
+                        if(tab?.privateMode!=true)StreamStore(this@MainActivity).source(jobId,source,icon)
                         LiveTransfers.links[jobId]=LiveTransfers.Links(link,validatedUrl(source),direct?.thumbnail,direct?.thumbnailFrame)
                     }; requests.trySend(Unit);page="Downloads"}
                     catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,e.message?:"Download could not start",Toast.LENGTH_LONG).show()}
@@ -132,9 +135,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(engine){
+                val handled=mutableSetOf<Long>()
                 transfersFlow.collect{entries->
                     for(entry in entries){
-                        if(!entry.complete)continue
+                        if(!entry.complete || !handled.add(entry.id))continue
                         if(!settings.markHandled(entry.id))continue
                         if(settings.completionSound)runCatching{
                             android.media.RingtoneManager.getRingtone(this@MainActivity,android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION))?.play()
@@ -352,7 +356,7 @@ class MainActivity : ComponentActivity() {
                         items(filtered,key={it.id}){entry->
                             CompactDownload(entry,engine,settings.downloadDetails,!filesOnly,
                                 refresh={refresh()},notice={message->scope.launch{snack.showSnackbar(message)}},
-                                retry={download(entry.url,streamTitle=if(entry.stream)entry.name else null)},
+                                retry={if(entry.id>=0)download(entry.url) else {val page=LiveTransfers.links[entry.id]?.page?:entry.site.takeIf{it.isNotEmpty()}?.let{"https://$it"};if(page!=null)externalPage=page else Toast.makeText(this@MainActivity,"Original URL missing. Reopen the website.",1).show()}},
                                 convert={convertUri=engine.localUri(entry.id);converter=true},
                                 forget={forget(entry)},delete={deleting=entry})
                         }

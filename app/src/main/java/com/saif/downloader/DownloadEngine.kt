@@ -9,7 +9,8 @@ import android.webkit.URLUtil
 
 data class Transfer(
     val id: Long, val name: String, val url: String, val mime: String?,
-    val status: Int, val reason: Int, val bytes: Long, val total: Long, val stream:Boolean=false, val detail:String?=null
+    val status: Int, val reason: Int, val bytes: Long, val total: Long, val stream:Boolean=false, val detail:String?=null,
+    val canContinue:Boolean=false,val speed:Long=0,val site:String="",val icon:String=""
 ) {
     val complete get() = status == DownloadManager.STATUS_SUCCESSFUL
     val failed get() = status == DownloadManager.STATUS_FAILED
@@ -41,6 +42,8 @@ class DownloadEngine(private val context: Context) {
         check(PlayerFiles.pending.values.none{it==item.url}){"Already downloading this video"}
         streams.enqueuePlayer(item).also{AppSettings(context).markQueued(it)}
     }
+    private val meter=SpeedMeter()
+    fun recover(id:Long,restart:Boolean)=streams.recover(id,restart)
     fun pauseStream(id:Long)=streams.pause(id)
     fun resumeStream(id:Long)=synchronized(admission){streams.resume(id)}
     fun enqueueStream(url:String,title:String,request:MediaRequestContext=MediaRequestContext()):Long=synchronized(admission){streams.enqueue(url,title,request).also{AppSettings(context).markQueued(it)}}
@@ -73,7 +76,10 @@ class DownloadEngine(private val context: Context) {
                 )
             }
         }
-        return streams.list().sortedBy{it.id}+result.sortedByDescending { it.id }
+        val entries=streams.list().sortedBy{it.id}+result.sortedByDescending { it.id }
+        val now=android.os.SystemClock.elapsedRealtime()
+        meter.retain(entries.filter{it.status==DownloadManager.STATUS_RUNNING}.map{it.id}.toSet())
+        return entries.map{if(it.status==DownloadManager.STATUS_RUNNING)it.copy(speed=meter.sample(it.id,it.bytes,now)) else it}
     }
 
     // v0.19 wrote attachments directly to MediaStore without a transfer record.

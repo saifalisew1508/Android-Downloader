@@ -57,7 +57,7 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
     var status by remember{mutableStateOf("Loading installed extensions…")}
     var busy by remember{mutableStateOf(false)}
     fun refresh(){
-        controller.list().accept({list->installed=list.orEmpty().filter{it.id!="media-bridge@android-downloader.local"};busy=false;status=""},{error->busy=false;status=error?.message?:"Could not list extensions"})
+        controller.list().accept({list->installed=list.orEmpty().filter{it.id!="media-bridge@android-downloader.local"};browser.addons.update(installed);busy=false;status=""},{error->busy=false;status=error?.message?:"Could not list extensions"})
     }
     fun install(url:String){
         if(busy)return
@@ -90,17 +90,18 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
         refresh()
         onDispose{controller.setPromptDelegate(null)}
     }
-    androidx.activity.compose.BackHandler{if(!busy)onClose()}
+    fun back(){if(browser.manageId.isNotBlank())browser.manageId="" else onClose()}
+    androidx.activity.compose.BackHandler{if(!busy)back()}
     Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
         Column{
         Row(Modifier.fillMaxWidth().height(60.dp),verticalAlignment=Alignment.CenterVertically){
-            IconButton(onClick=onClose,enabled=!busy){Icon(Icons.Default.ArrowBack,"Back")}
-            Text("Extensions",Modifier.padding(start=14.dp),style=MaterialTheme.typography.headlineSmall)
+            IconButton(onClick={back()},enabled=!busy){Icon(Icons.Default.ArrowBack,"Back")}
+            Text(installed.firstOrNull{it.id==browser.manageId}?.metaData?.name?:"Extensions",Modifier.padding(start=14.dp),style=MaterialTheme.typography.headlineSmall)
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             if(installed.isNotEmpty())item{Text("Installed",style=MaterialTheme.typography.titleMedium)}
             if(status.isNotBlank())item{Text(status);if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
-            items(installed){ext->
+            items(installed.filter{browser.manageId.isBlank() || it.id==browser.manageId}){ext->
                 val meta=ext.metaData
                 GlassPanel(Modifier.fillMaxWidth()){
                     Column(Modifier.padding(12.dp)){
@@ -112,13 +113,29 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
                                 (if(enabled)controller.enable(ext,WebExtensionController.EnableSource.USER)else controller.disable(ext,WebExtensionController.EnableSource.USER)).accept({refresh()},{e->busy=false;status=e?.message?:"Cannot change extension"})
                             })
                         }
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Text("Run in private browsing",Modifier.weight(1f))
+                            Switch(checked=meta?.allowedInPrivateBrowsing==true,enabled=!busy,onCheckedChange={allowed->
+                                busy=true
+                                controller.setAllowedInPrivateBrowsing(ext,allowed).accept({refresh()},{e->busy=false;status=e?.message?:"Private access unavailable"})
+                            })
+                        }
                         Row{
-                            meta?.optionsPageUrl?.let{url->TextButton(onClick={browser.newTab(url);onClose()},enabled=!busy){Text("Options")}}
-                            TextButton(enabled=!busy,onClick={AlertDialog.Builder(context).setTitle("Remove extension?").setPositiveButton("Remove"){_,_->busy=true;controller.uninstall(ext).accept({refresh()},{e->busy=false;status=e?.message?:"Remove failed"})}.setNegativeButton("Cancel",null).show()}){Text("Remove")}
+                            TextButton(onClick={AlertDialog.Builder(context).setTitle("Details").setMessage(listOfNotNull(meta?.name,meta?.version,ext.id,meta?.description).joinToString("\n")).setPositiveButton("Close",null).show()}){Text("Details")}
+                            TextButton(onClick={
+                                val grants=listOfNotNull(meta?.requiredPermissions,meta?.requiredOrigins,meta?.grantedOptionalPermissions,meta?.grantedOptionalOrigins).flatMap{it.toList()}
+                                AlertDialog.Builder(context).setTitle("Permissions").setMessage(grants.distinct().joinToString("\n").ifBlank{"No permissions listed"}).setPositiveButton("Close",null).show()
+                            }){Text("Permissions")}
+                        }
+                        Row{
+                            meta?.optionsPageUrl?.let{url->TextButton(onClick={browser.manageId="";browser.newTab(url);onClose()},enabled=!busy){Text("Settings")}}
+                            TextButton(enabled=!busy,onClick={AlertDialog.Builder(context).setTitle("Remove extension?").setPositiveButton("Remove"){_,_->busy=true;controller.uninstall(ext).accept({browser.manageId="";refresh()},{e->busy=false;status=e?.message?:"Remove failed"})}.setNegativeButton("Cancel",null).show()}){Text("Remove")}
+                            TextButton(onClick={browser.manageId="";browser.newTab("https://addons.mozilla.org/firefox/addon/"+android.net.Uri.encode(ext.id)+"/abuse/");onClose()}){Text("Report")}
                         }
                     }
                 }
             }
+            if(browser.manageId.isBlank()){
             item{Text("Recommended",style=MaterialTheme.typography.titleLarge)}
             items(listOf("uBlock Origin" to "ublock-origin","Ghostery" to "ghostery","AdGuard AdBlocker" to "adguard-adblocker","Dark Reader" to "darkreader","Privacy Badger" to "privacy-badger17","Video Background Play Fix" to "video-background-play-fix","ClearURLs" to "clearurls","Decentraleyes" to "decentraleyes")){(name,slug)->
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){AddonIcon(installed.firstOrNull{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},slug);Text(name,Modifier.weight(1f));IconButton(enabled=!busy&&installed.none{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},onClick={install("https://addons.mozilla.org/firefox/downloads/latest/"+slug+"/latest.xpi")}){Icon(Icons.Default.Add,"Install "+name)}}
@@ -128,6 +145,7 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
                 OutlinedTextField(xpi,{xpi=it},label={Text("Mozilla Add-ons signed XPI URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 Button(enabled=!busy&&xpi.startsWith("https://addons.mozilla.org/"),onClick={install(xpi)}){Text("Install from URL")}
             }
+        }
         }
         Button(onClick={browser.newTab("https://addons.mozilla.org/android/");onClose()},modifier=Modifier.fillMaxWidth().padding(16.dp)){Text("Find more extensions")}
         }

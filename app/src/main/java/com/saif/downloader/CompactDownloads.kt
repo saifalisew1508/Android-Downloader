@@ -39,8 +39,9 @@ internal fun CompactDownload(
     val source=links?.page.orEmpty()
     val video=entry.kind==MediaKind.VIDEO
     val paused=entry.pausedStream
-    val control=id<0 && (paused || entry.status==DownloadManager.STATUS_RUNNING)
-    val action=if(paused)"Resume" else "Pause"
+    val resumeFailed=entry.failed && entry.canContinue && direct.isNotEmpty()
+    val control=id<0 && (resumeFailed || paused || entry.status==DownloadManager.STATUS_RUNNING)
+    val action=if(paused || resumeFailed)"Resume" else "Pause"
     val linkLabel=if(video)"Video link" else "File link"
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
@@ -58,7 +59,7 @@ internal fun CompactDownload(
             finally { busy=false }
         }
     }
-    fun toggle()=change{if(paused)engine.resumeStream(id) else engine.pauseStream(id)}
+    fun toggle()=change{if(resumeFailed)engine.recover(id,false) else if(paused)engine.resumeStream(id) else engine.pauseStream(id)}
     fun openWith(){
         runCatching{
             val uri=checkNotNull(engine.localUri(id))
@@ -71,6 +72,7 @@ internal fun CompactDownload(
         if(entry.complete)runCatching{engine.open(id)}.onFailure{notice("Could not open file")}
         else dialog="Properties"
     }.padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+        Box {
         if(entry.complete && video) LocalVideo(entry,engine)
         else Box(Modifier.size(80.dp,54.dp).clip(RoundedCornerShape(9.dp)).background(colors.secondaryContainer),
             contentAlignment=Alignment.Center){
@@ -85,17 +87,33 @@ internal fun CompactDownload(
             }
             if(preview!=null)coil.compose.AsyncImage(preview,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
         }
+        val domain=entry.site.ifBlank{android.net.Uri.parse(source.ifBlank{direct}).host.orEmpty()}
+        if(domain.isNotBlank()){
+            val fallback="https://$domain/favicon.ico"
+            var failedIcon by remember(entry.icon){mutableStateOf(false)}
+            Box(Modifier.align(Alignment.TopStart).padding(2.dp).size(19.dp).background(colors.surface,RoundedCornerShape(5.dp)),
+                contentAlignment=Alignment.Center){
+                Text(domain.removePrefix("www.").take(1).uppercase(),style=MaterialTheme.typography.labelSmall)
+                if(entry.site.isNotBlank())coil.compose.AsyncImage(if(failedIcon)fallback else entry.icon.ifBlank{fallback},
+                    domain,Modifier.size(17.dp),onError={failedIcon=true})
+            }
+        }
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
             Text(entry.name,style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
             val caption=when{
-                !details || entry.failed -> entry.label
+                entry.failed -> if(entry.bytes>0)"${size(entry.bytes)} · ${entry.label}" else entry.label
+                entry.status==DownloadManager.STATUS_RUNNING -> if(details)amount else entry.label
+                !details -> entry.label
                 paused -> "Paused · $amount"
                 entry.complete -> entry.name.substringAfterLast('.', "").takeIf{it.length in 1..6}?.uppercase()?.let{"$it · $amount"}?:"${entry.kind.label} · $amount"
                 else -> "$amount · ${entry.label}"
             }
             Text(caption,style=MaterialTheme.typography.bodySmall,color=if(entry.failed)colors.error else colors.onSurfaceVariant,
                 maxLines=1,overflow=TextOverflow.Ellipsis)
+            if(entry.status==DownloadManager.STATUS_RUNNING)
+                Text("${size(entry.speed)}/s",style=MaterialTheme.typography.labelSmall,color=colors.primary,maxLines=1)
             if(entry.active){
                 val bar=Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp))
                 val progress=entry.progress
@@ -104,7 +122,7 @@ internal fun CompactDownload(
             }
         }
         if(control)IconButton(onClick={toggle()},enabled=!busy && entry.label!="Pausing after current segments"){
-            if(paused)Icon(Icons.Default.PlayArrow,action,tint=colors.primary)
+            if(paused || resumeFailed)Icon(Icons.Default.PlayArrow,action,tint=colors.primary)
             else Box(Modifier.size(20.dp),contentAlignment=Alignment.Center){
                 Row(Modifier.semantics { contentDescription=action },horizontalArrangement=Arrangement.spacedBy(4.dp)){
                     repeat(2){Spacer(Modifier.size(5.dp,16.dp).background(colors.primary,RoundedCornerShape(1.dp)))}
@@ -119,7 +137,10 @@ internal fun CompactDownload(
                         leadingIcon={Icon(icon,null)},onClick={menu=false;click()})
                 }
                 if(control)DropdownMenuItem(text={Text(action)},onClick={menu=false;toggle()},enabled=!busy && entry.label!="Pausing after current segments")
-                if(entry.failed && entry.url.isNotBlank())option("Retry",Icons.Default.Refresh,retry)
+                if(entry.failed){
+                    if(id<0 && direct.isNotBlank())option("Restart from beginning",Icons.Default.Refresh){dialog="Restart download?"}
+                    else option(if(id>=0)"Retry" else "Reopen source",Icons.Default.Refresh,retry)
+                }
                 if(entry.complete && id<0)option("Rename",Icons.Default.Edit){name=entry.name;dialog="Rename"}
                 option(linkLabel,Icons.Default.Share){dialog=linkLabel}
                 option("Source URL",Icons.Default.Search){dialog="Source URL"}
@@ -140,6 +161,7 @@ internal fun CompactDownload(
         val isLink=dialog==linkLabel || dialog=="Source URL"
         AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={
             when{
+                dialog=="Restart download?" -> Text("Discard any saved progress and download this file from the beginning?")
                 dialog=="Rename" -> OutlinedTextField(name,{name=it},singleLine=true,label={Text("File name")})
                 isLink -> androidx.compose.foundation.text.selection.SelectionContainer{
                     Text(link.ifBlank{"This URL is unavailable for this download."},Modifier.verticalScroll(rememberScrollState()))
@@ -155,12 +177,13 @@ internal fun CompactDownload(
                         }
                         info?.let{Text(it)}
                     }
-                    if(entry.failed && entry.url.isBlank())Text("Reopen the website to retry.")
+                    if(entry.failed && direct.isBlank())Text("Reopen the website to retry.")
                     if(entry.active && !entry.stream && id<0)Text("Pausing holds the connection open. If it expires, restart the download.")
                 }
             }
         },confirmButton={
-            if(dialog=="Rename")TextButton(onClick={change{engine.rename(entry,name)}},enabled=name.isNotBlank()&&!busy){Text("Save")}
+            if(dialog=="Restart download?")TextButton(onClick={change{engine.recover(id,true)}},enabled=!busy){Text("Restart")}
+            else if(dialog=="Rename")TextButton(onClick={change{engine.rename(entry,name)}},enabled=name.isNotBlank()&&!busy){Text("Save")}
             else if(isLink && link.isNotBlank())TextButton(onClick={clipboard.setText(AnnotatedString(link));dialog="";notice("Link copied")}){Text("Copy")}
         },dismissButton={TextButton(onClick={dialog=""}){Text("Close")}})
     }

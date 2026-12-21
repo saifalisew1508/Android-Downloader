@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Velox media bridge",
-  "version": "1.7",
+  "version": "1.8",
   "browser_specific_settings": {
     "gecko": {
       "id": "media-bridge@android-downloader.local"
@@ -10,7 +10,10 @@
   "permissions": [
     "nativeMessaging",
     "nativeMessagingFromContent",
-    "geckoViewAddons"
+    "geckoViewAddons",
+    "webRequest",
+    "http://*/*",
+    "https://*/*"
   ],
   "content_scripts": [
     {
@@ -19,10 +22,16 @@
         "https://*/*"
       ],
       "js": [
-        "media.js", "highlights.js"
+        "media.js",
+        "highlights.js"
       ],
       "run_at": "document_idle",
       "all_frames": true
     }
-  ]
+  ],
+  "background": {
+    "scripts": [
+      "sizes.js"
+    ]
+  }
 }

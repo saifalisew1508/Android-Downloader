@@ -540,10 +540,15 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                 Text(quality?.resolution?:quality?.label?.takeIf{it.endsWith("p")}?:if(enriched.height!=null&&enriched.width!=null)"${enriched.width} × ${enriched.height}" else if(enriched.height!=null)"${enriched.height}p" else "Resolution unknown",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(when{
                     variantSize!=null -> "≈ "+Formatter.formatShortFileSize(context,variantSize)
-                    quality!=null -> "Size unknown"
+                    quality!=null -> "Size at transfer"
                     enriched.bytes!=null -> Formatter.formatShortFileSize(context,enriched.bytes!!)
                     enriched.estimatedBytes!=null -> "≈ "+Formatter.formatShortFileSize(context,enriched.estimatedBytes!!)
-                    else -> "Size unknown"
+                    enriched.duration!=null && enriched.height!=null && enriched.kind=="Video" && !enriched.live -> {
+                        val h=enriched.height!!
+                        val bitrate=when{h>=2160->16000;h>=1440->8000;h>=1080->4000;h>=720->2200;h>=480->1100;else->600}
+                        "≈ "+Formatter.formatShortFileSize(context,(enriched.duration!!*bitrate*125).toLong())+" (estimate)"
+                    }
+                    else -> "Size at transfer"
                 },style=MaterialTheme.typography.bodySmall)
             }
             if(enriched.variants.isNotEmpty()){

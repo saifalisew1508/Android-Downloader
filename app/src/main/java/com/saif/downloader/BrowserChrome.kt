@@ -106,6 +106,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     }
     BackHandler(editing){focus.clearFocus();address=tab.url}
     if(!home&&dialog.isEmpty()&&settings.flag("shake",false))ShakeSummary{open("Summary")}
+    PageTools(browser,settings,dialog){open("")}
     if(dialog=="Summary")AlertDialog(onDismissRequest={open("")},title={Text("Page highlights")},text={
         Text(tab.highlights.ifBlank{"No article text found on this page."},Modifier.verticalScroll(rememberScrollState()))
     },confirmButton={TextButton(onClick={open("")}){Text("Close")}})
@@ -463,10 +464,16 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
     val site=validatedUrl(tab.url)!=null
     val colors=MaterialTheme.colorScheme
     var more by remember{mutableStateOf(false)}
+    var expandedAddons by remember{mutableStateOf(false)}
+    var available by remember{mutableStateOf<List<org.mozilla.geckoview.WebExtension>>(emptyList())}
     var firstAddon by remember{mutableStateOf<org.mozilla.geckoview.WebExtension?>(null)}
     var extensions by remember{mutableStateOf("")}
     LaunchedEffect(browser){
-        browser.controller.list().accept({list->firstAddon=list.orEmpty().firstOrNull{it.metaData?.enabled==true&&it.id!="media-bridge@android-downloader.local"};extensions=list.orEmpty().filter{it.metaData?.enabled==true&&it.id!="media-bridge@android-downloader.local"}.joinToString(", "){it.metaData?.name?:it.id}},{})
+        browser.controller.list().accept({list->
+            available=list.orEmpty().filter{it.metaData?.enabled==true && it.id!="media-bridge@android-downloader.local" && (!tab.privateMode || it.metaData?.allowedInPrivateBrowsing==true)}
+            firstAddon=available.firstOrNull()
+            extensions=available.joinToString(", "){it.metaData?.name?:it.id}
+        },{})
     }
     @Composable fun RowScope.action(icon:ImageVector,name:String,enabled:Boolean=true,click:()->Unit){
         Column(Modifier.weight(1f).glassMotion().clickable(enabled=enabled,onClick=click).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
@@ -484,6 +491,10 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
                 if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
             if(name=="Desktop site")Text(if(tab.desktop)"On" else "Off")
+            if(name=="Extensions" && available.isNotEmpty()){
+                Text(available.size.toString())
+                Icon(if(expandedAddons)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
+            }
             if(name=="More")Icon(if(more)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
         }
     }
@@ -513,14 +524,47 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
                         browser.reload();open("")
                     }
                 }
-                entry(Icons.Default.Settings,"Extensions",extensions)
+                entry(Icons.Default.Settings,"Extensions",extensions){
+                    if(available.isEmpty() || !site){browser.manageId="";open("Extensions")}else expandedAddons=!expandedAddons
+                }
+                if(expandedAddons){
+                    available.forEach{ext->
+                        val command=browser.addons.action(ext,tab.session)
+                        fun manage(){browser.manageId=ext.id;open("Extensions")}
+                        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                            Row(Modifier.weight(1f).clickable{
+                                if(command==null)manage() else {open("");command.click()}
+                            }.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                                AddonIcon(ext)
+                                Text(ext.metaData?.name?:ext.id,Modifier.weight(1f))
+                                command?.badgeText?.takeIf{it.isNotBlank()}?.let{Text(it,color=colors.primary)}
+                            }
+                            IconButton(onClick={manage()}){Icon(Icons.Default.Settings,"Extension settings")}
+                        }
+                    }
+                    entry(Icons.Default.Settings,"Manage extensions"){browser.manageId="";open("Extensions")}
+                }
                 if(site)entry(Icons.Default.MoreVert,"More"){more=!more}
                 if(more){
                     entry(Icons.Default.Add,"New tab"){browser.newTab();open("")}
                     entry(Icons.Default.Lock,"Private tab"){browser.newTab(privateMode=true);open("")}
                     entry(Icons.Default.Home,"Home"){browser.home();open("")}
                     entry(Icons.Default.Lock,"Secure DNS")
-                    if(site)entry(Icons.Default.PlayArrow,"Find media")
+                    if(site){
+                        entry(Icons.Default.Edit,"Translate page")
+                        entry(Icons.Default.List,"Summarize page"){open("Summary")}
+                        entry(Icons.Default.Warning,"Report broken site"){open("Report site")}
+                        entry(Icons.Default.Star,"Add to shortcuts"){
+                            settings.save("shortcuts",listOf(tab.url)+settings.values("shortcuts"))
+                            android.widget.Toast.makeText(context,"Shortcut saved",0).show();open("")
+                        }
+                        entry(Icons.Default.Home,"Add app to Home screen"){open("Pin page")}
+                        entry(Icons.Default.Add,"Save to collection"){open("Collections")}
+                        entry(Icons.Default.ArrowForward,"Open in app"){open("External app")}
+                        entry(Icons.Default.KeyboardArrowDown,"Save as PDF"){open("Save PDF")}
+                        entry(Icons.Default.List,"Print")
+                        entry(Icons.Default.PlayArrow,"Find media")
+                    }else entry(Icons.Default.List,"Collections")
                     entry(Icons.Default.List,"Files")
                     entry(Icons.Default.Refresh,"Legacy browser")
                 }

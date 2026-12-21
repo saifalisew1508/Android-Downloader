@@ -50,6 +50,8 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
     var generation=0
     var scrolled=0
     var hideToolbar by mutableStateOf(false)
+    var favicon:String?=null
+    var deferredLoad=false
     var pageTitle by mutableStateOf("")
     var pagePoster by mutableStateOf<String?>(null)
     var highlights by mutableStateOf("")
@@ -58,6 +60,8 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
 class GeckoBrowser(private val context:Context,private val settings:AppSettings){
     val runtime=GeckoHost.get(context)
     val controller=runtime.webExtensionController
+    internal val addons=ExtensionActions(this)
+    var manageId by mutableStateOf("")
     val tabs=mutableStateListOf<GeckoTab>()
     val closedTabs=mutableStateListOf<String>()
     var selected by mutableIntStateOf(0)
@@ -75,11 +79,16 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     private val startWaiting=Runnable{
         if(!closed){
             bridgeReady=true
-            tabs.filter{it.waitingForBridge}.forEach{
+            tabs.filter{it.waitingForBridge && !it.deferredLoad}.forEach{
                 it.waitingForBridge=false
                 if(it.url.isNotBlank())it.session.loadUri(it.url)
             }
         }
+    }
+    fun loadRestored(tab:GeckoTab){
+        if(!tab.deferredLoad)return
+        tab.deferredLoad=false
+        if(bridgeReady){tab.waitingForBridge=false;tab.session.loadUri(tab.url)}
     }
     fun activate(tab:GeckoTab){
         val index=tabs.indexOf(tab)
@@ -93,6 +102,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         if(settings.flag("private_start",false))newTab(privateMode=true)
         else if(urls.isNotEmpty()&&settings.flag("home_start",false))newTab()
         initializing=false
+        controller.list().accept({addons.update(it.orEmpty())},{})
         // Start initial URLs once. A late extension must never reload a form or a POST.
         handler.postDelayed(startWaiting,1500)
         controller.ensureBuiltIn("resource://android/assets/media-bridge/",MEDIA_EXTENSION).accept({ext->
@@ -152,6 +162,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 if(message.has("highlights")&&page==tab.url){tab.highlights=message.optString("highlights").take(1400);return null}
                 if(message.has("pageTitle")){
                     if(page.substringBefore("#")==tab.url.substringBefore("#") && message.optString("pageUrl").substringBefore("#")==page.substringBefore("#")){
+                        tab.favicon=validatedUrl(message.optString("pageIcon"))
                         tab.pageTitle=message.optString("pageTitle").take(160)
                         tab.pagePoster=validatedUrl(message.optString("pagePoster"))
                     }
@@ -168,14 +179,14 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     val secs=item.optDouble("duration").takeIf{it.isFinite()&&it>0}
                     val frame=item.optString("frame").takeIf{it.startsWith("data:image/jpeg;base64,")&&it.length<80000}
                     val poster=validatedUrl(item.optString("poster"))
-                    val media=MediaLinkResult(link,type,inferred=item.optBoolean("inferred"),hintSeconds=item.optDouble("hintSeconds").takeIf{it.isFinite()&&it>0},title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
+                    val media=MediaLinkResult(link,type,bytes=item.optLong("bytes").takeIf{it>0},inferred=item.optBoolean("inferred"),hintSeconds=item.optDouble("hintSeconds").takeIf{it.isFinite()&&it>0},title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
                     val key=link+":"+(height?:0)
                     // Replace the early no-metadata observation rather than duplicating it.
                     val previous=tab.sources[key]?:if(height!=null)tab.sources.remove(link+":0") else null
                     if(height==null&&tab.sources.values.any{it.url==link&&it.height!=null})continue
                     if(!media.playback&&tab.sources[key]?.playback==true)continue
                     val merged=if(previous==null)media else media.copy(
-                        title=media.title.takeUnless{it==mediaFileTitle(link)}?:previous.title,
+                        bytes=media.bytes?:previous.bytes,title=media.title.takeUnless{it==mediaFileTitle(link)}?:previous.title,
                         thumbnail=poster?:previous.thumbnail,thumbnailFrame=frame?:previous.thumbnailFrame)
                     if(tab.sources[key]!=merged)tab.sources[key]=merged
                 }
@@ -183,6 +194,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             }
         },"downloader")
     }
+    internal fun extensionTab()=createTab("",current.privateMode,true)
     fun newTab(url:String="",privateMode:Boolean=false){
         createTab(url,privateMode,false)
     }
@@ -194,6 +206,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val session=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(privateMode).build())
         session.settings.setUseTrackingProtection(settings.choice("protection","Standard")!="Off")
         val tab=GeckoTab(session,url,privateMode)
+        tab.deferredLoad=initializing && tabs.isNotEmpty() && url.isNotBlank()
         tab.waitingForBridge=!fromWindow&&!bridgeReady&&url.isNotBlank()
         session.scrollDelegate=object:GeckoSession.ScrollDelegate{
             override fun onScrollChanged(session:GeckoSession,scrollX:Int,scrollY:Int){
@@ -213,7 +226,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             override fun onLocationChange(session:GeckoSession,url:String?,perms:MutableList<GeckoSession.PermissionDelegate.ContentPermission>,hasUserGesture:Boolean){
                 if(closed||tab !in tabs||tab.waitingForBridge)return
                 val next=url?.takeUnless{it=="about:blank"}.orEmpty()
-                if(tab.url!=next){tab.pageTitle="";tab.pagePoster=null;tab.title="";tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
+                if(tab.url!=next){tab.favicon=null;tab.pageTitle="";tab.pagePoster=null;tab.title="";tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
                 tab.url=next
                 if(!privateMode&&settings.recordVisit(next))settings.save("history",listOf(next)+settings.values("history"))
                 persist()
@@ -239,9 +252,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         }
         tabs.add(tab);selected=tabs.lastIndex
         extension?.let{attachBridge(tab,it)}
+        addons.attach(session)
         if(!fromWindow){
             session.open(runtime)
-            if(!tab.waitingForBridge&&url.isNotBlank())session.loadUri(url)
+            if(!tab.deferredLoad&&!tab.waitingForBridge&&url.isNotBlank())session.loadUri(url)
         }
         persist()
         return session
@@ -250,7 +264,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val input=value.trim();if(input.isEmpty())return
         val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: settings.searchUrl(engine,input)
         if(!current.privateMode&&settings.searchHistory&&target==settings.searchUrl(engine,input))settings.save("searches",listOf(input)+settings.values("searches"))
-        current.waitingForBridge=false;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.pageTitle="";current.pagePoster=null;current.title="";current.url=target;current.session.loadUri(target);persist()
+        current.favicon=null;current.waitingForBridge=false;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.pageTitle="";current.pagePoster=null;current.title="";current.url=target;current.session.loadUri(target);persist()
     }
     fun home(){current.waitingForBridge=false;current.title="";current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
     fun reload(){if(current.waitingForBridge)return;current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
@@ -264,6 +278,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         }
         // GeckoView releases its previous session when selection is updated.
         val keep=current
+        addons.forget(old.session)
         tabs.removeAt(index)
         selected=if(old===keep){
             tabs.indices.filter{tabs[it].privateMode==old.privateMode}.minByOrNull{kotlin.math.abs(it-index)}
@@ -272,14 +287,14 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         android.os.Handler(android.os.Looper.getMainLooper()).post{old.session.close()}
         persist()
     }
-    fun close(){closed=true;handler.removeCallbacks(startWaiting);attachment?.discardBody();attachment=null;fileScope.coroutineContext[kotlinx.coroutines.Job]?.cancel();tabs.forEach{it.session.close()};tabs.clear();controller.setPromptDelegate(null)}
+    fun close(){closed=true;addons.close();handler.removeCallbacks(startWaiting);attachment?.discardBody();attachment=null;fileScope.coroutineContext[kotlinx.coroutines.Job]?.cancel();tabs.forEach{it.session.close()};tabs.clear();controller.setPromptDelegate(null)}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)->Unit,onQuit:()->Unit,onSettings:()->Unit,onLegacy:()->Unit,onVerifiedDownload:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit){
     val tab=browser.current
-    LaunchedEffect(tab){browser.tabs.forEach{browser.controller.setTabActive(it.session,it==tab)}}
+    LaunchedEffect(tab){browser.loadRestored(tab);browser.tabs.forEach{browser.controller.setTabActive(it.session,it==tab)}}
     var dialog by remember(tab){mutableStateOf("")}
     var preview by remember(tab){mutableStateOf<MediaLinkResult?>(null)}
     var results by remember(tab,tab.url){mutableStateOf<List<MediaLinkResult>>(emptyList())}
@@ -331,6 +346,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         LibraryScreen(browser,settings,dialog){dialog=""}
         return
     }
+    ExtensionPopup(browser.addons)
     if(dialog=="Extensions"){
         GeckoExtensions(browser,onClose={dialog=""})
         return

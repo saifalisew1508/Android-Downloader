@@ -13,7 +13,7 @@ import org.json.JSONObject
 import org.mozilla.geckoview.WebResponse
 import java.util.concurrent.ConcurrentHashMap
 
-private fun WebResponse.header(name:String)=headers.entries.firstOrNull{it.key.equals(name,true)}?.value
+internal fun WebResponse.header(name:String)=headers.entries.firstOrNull{it.key.equals(name,true)}?.value
 internal fun WebResponse.discardBody(){body?.let{stream->CoroutineScope(Dispatchers.IO).launch{runCatching{stream.close()}}}}
 
 // An attachment already has an open response. Never persist cookies or replay a signed URL.
@@ -37,7 +37,7 @@ internal object Attachments {
                     if(it.moveToFirst())it.getString(0)else null
                 }
             }.getOrNull()?:name
-            store.update(id){it.put("output",uri.toString()).put("title",savedName)}
+            store.update(id){it.put("validator",validator(response.header("ETag"),response.header("Last-Modified"))).put("output",uri.toString()).put("title",savedName)}
             var count=0L
             var last=0L
             checkNotNull(response.body).use{input->
@@ -67,7 +67,7 @@ internal object Attachments {
             store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",count).put("total",count)
                 .put("detail","Saved · "+record.optString("folder","Velox"))}
             complete=true
-        }finally{if(!complete)runCatching{removeOutput(context,uri)}}
+        }finally{if(!complete && store.get(id)?.optString("output").isNullOrBlank())runCatching{removeOutput(context,uri)}}
     }
 }
 
@@ -116,9 +116,11 @@ internal fun SiteDownload(browser:GeckoBrowser,response:WebResponse,onQueued:()-
             }else{
                 browser.attachment=null
                 val source=browser.current.url
+                val icon=browser.current.favicon
+                val privateMode=browser.current.privateMode
                 browser.fileScope.launch{
                     try{
-                        StreamStore(context).enqueueAttachment(response,name,type,length,source)
+                        StreamStore(context).enqueueAttachment(response,name,type,length,source,icon,privateMode)
                         withContext(Dispatchers.Main){onQueued()}
                     }catch(e:Exception){
                         response.discardBody()
