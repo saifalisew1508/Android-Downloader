@@ -66,6 +66,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     val closedTabs=mutableStateListOf<String>()
     var selected by mutableIntStateOf(0)
     val current get()=tabs[selected]
+    var attachmentTab:GeckoTab?=null
     var attachment by mutableStateOf<WebResponse?>(null)
     val fileScope=kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()+Dispatchers.IO)
     var startSection=""
@@ -246,6 +247,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     },1).show()
                     return
                 }
+                attachmentTab=tab
                 attachment=response
             }
             override fun onTitleChange(session:GeckoSession,title:String?){tab.title=title.orEmpty()}

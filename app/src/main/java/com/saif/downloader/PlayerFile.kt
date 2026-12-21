@@ -69,7 +69,7 @@ internal object PlayerFiles {
             val dest=createOutput(context,location,name,mime)
             var complete=false
             try{
-                store.update(id){it.put("validator",validator(response.header("ETag"),response.header("Last-Modified"))).put("output",dest.toString()).put("title",name).put("mime",mime).put("total",expected?:-1L).put("detail","Downloading")}
+                store.update(id){it.put("validator",response.resumeValidator()).put("output",dest.toString()).put("title",name).put("mime",mime).put("total",expected?:-1L).put("detail","Downloading")}
                 var n=0L
                 var last=0L
                 checkNotNull(resolver.openOutputStream(dest,"wt")).use{out->

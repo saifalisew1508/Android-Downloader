@@ -53,14 +53,19 @@ class StreamStore(private val context: Context) {
         val record=get(id)?:return@synchronized
         block(record);put(id,record)
     }
+    private val cachedRows=mutableMapOf<Long,Pair<String,Transfer>>()
     fun list():List<Transfer> = synchronized(lock) {
-        prefs.all.keys.mapNotNull{key->
+        val data=prefs.all
+        cachedRows.keys.removeAll{it.toString() !in data}
+        data.mapNotNull{(key,raw)->
             val id=key.toLongOrNull()?:return@mapNotNull null
-            val j=get(id)?:return@mapNotNull null
+            if(raw !is String)return@mapNotNull null
+            cachedRows[id]?.takeIf{it.first==raw}?.let{return@mapNotNull it.second}
+            val j=JSONObject(raw)
             Transfer(id,j.optString("title"),j.optString("url"),j.optString("mime","video/mp2t"),j.optInt("status",DownloadManager.STATUS_PENDING),
                 0,j.optLong("bytes"),j.optLong("total",-1),!j.optBoolean("player")&&!j.optBoolean("file"),j.optString("detail").takeIf{it.isNotBlank()},
                 j.has("output") && j.optLong("bytes")>0 && (j.optInt("next")>0 || j.optString("validator").isNotEmpty()),
-                site=j.optString("site"),icon=j.optString("icon"))
+                site=j.optString("site"),icon=j.optString("icon")).also{cachedRows[id]=raw to it}
         }
     }
     fun source(id:Long,page:String?,icon:String?){
@@ -287,27 +292,29 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         val record=store.get(id)?:return@withContext Result.failure()
         if(record.optInt("status")==DownloadManager.STATUS_SUCCESSFUL)return@withContext Result.success()
         if(record.optString("work")!=workerParamsId.toString() || (record.optInt("status")==DownloadManager.STATUS_PAUSED && !record.optBoolean("file") && !record.optBoolean("player")))return@withContext Result.success()
+        val recovering=record.optBoolean("recover")
         val resolver=applicationContext.contentResolver
         var output:Uri?=record.optString("output").takeIf{it.isNotBlank()}?.let(Uri::parse)
         val folder=File(applicationContext.cacheDir,"stream-"+workerParamsId)
         try {
             setForeground(foreground(record.optString("title")))
-            val recovering=record.optBoolean("recover")
-            if(record.optBoolean("attachment") && !recovering){
+            if(record.optBoolean("attachment") && !recovering && output==null){
                 output?.let{runCatching{removeOutput(applicationContext,it)}}
                 output=null
                 Attachments.write(applicationContext,store,id,record)
                 return@withContext Result.success()
             }
-            if(record.optBoolean("file") || (record.optBoolean("player") && recovering && output!=null)){
+            if(record.optBoolean("file") || (record.optBoolean("player") && output!=null)){
                 val old=output
                 val key=record.optString("validator")
                 val offset=if(old==null)0L else resolver.openFileDescriptor(old,"r")?.use{it.statSize}?:-1L
                 if(old!=null)check(offset>0 && key.isNotBlank()){"Cannot validate partial file. Choose Restart."}
                 val link=record.optString("url").ifBlank{LiveTransfers.links[id]?.link?:error("Link expired. Reopen source page.")}
+                check(validatedUrl(link)!=null){"Original link unavailable"}
                 val c=connection(link,offset,key)
                 try{
-                    val tag=validator(c.getHeaderField("ETag"),c.getHeaderField("Last-Modified"))
+                    val tag=if(c.contentEncoding.isNullOrBlank() || c.contentEncoding.equals("identity",true))
+                        validator(c.getHeaderField("ETag"),c.getHeaderField("Last-Modified")) else null
                     val total=if(offset>0){
                         check(c.contentEncoding.isNullOrBlank() || c.contentEncoding.equals("identity",true))
                         remainingTotal(c.responseCode,c.getHeaderField("Content-Range"),offset,record.optLong("total"),key,tag,c.contentLengthLong)

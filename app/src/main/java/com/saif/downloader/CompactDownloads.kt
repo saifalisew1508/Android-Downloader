@@ -139,7 +139,8 @@ internal fun CompactDownload(
                 if(control)DropdownMenuItem(text={Text(action)},onClick={menu=false;toggle()},enabled=!busy && entry.label!="Pausing after current segments")
                 if(entry.failed){
                     if(id<0 && direct.isNotBlank())option("Restart from beginning",Icons.Default.Refresh){dialog="Restart download?"}
-                    else option(if(id>=0)"Retry" else "Reopen source",Icons.Default.Refresh,retry)
+                    if(id>=0 || direct.isBlank() || source.isNotBlank() || entry.site.isNotBlank())
+                        option(if(id>=0)"Retry" else "Reopen source",Icons.Default.Refresh,retry)
                 }
                 if(entry.complete && id<0)option("Rename",Icons.Default.Edit){name=entry.name;dialog="Rename"}
                 option(linkLabel,Icons.Default.Share){dialog=linkLabel}
@@ -177,7 +178,8 @@ internal fun CompactDownload(
                         }
                         info?.let{Text(it)}
                     }
-                    if(entry.failed && direct.isBlank())Text("Reopen the website to retry.")
+                    if(entry.failed && direct.isBlank())Text("Original link unavailable. Reopen the website to retry.")
+                    else if(entry.failed && !resumeFailed)Text("No verifiable partial file. Restart will download from the beginning.")
                     if(entry.active && !entry.stream && id<0)Text("Pausing holds the connection open. If it expires, restart the download.")
                 }
             }
