@@ -1,6 +1,9 @@
 package com.saif.downloader
 
 import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import android.net.Uri
 import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
@@ -104,22 +107,22 @@ internal fun LocalVideo(entry:Transfer,engine:DownloadEngine){
     var row by remember(entry.id){mutableStateOf<VideoLibrary.Video?>(null)}
     var playing by remember(entry.id){mutableStateOf(false)}
     var position by remember(entry.id){mutableLongStateOf(0L)}
-    LaunchedEffect(entry.id,entry.bytes){
+    LaunchedEffect(entry.id,entry.bytes,entry.name){
         val local=withContext(Dispatchers.IO){runCatching{engine.localUri(entry.id)}.getOrNull()}?:return@LaunchedEffect
         uri=local
         val info=withContext(Dispatchers.IO){runCatching{index(context,entry,local)}.getOrNull()}
         row=info;position=info?.positionMs?:0L
     }
-    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        if(row!=null&&coverFile(context,entry.id).exists())coil.compose.AsyncImage(coverFile(context,entry.id),null,Modifier.size(94.dp,64.dp).clip(RoundedCornerShape(10.dp)),contentScale=ContentScale.Crop)
-        Column(Modifier.weight(1f)){
-            row?.details?.takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.bodySmall)}
-            val duration=row?.durationMs?:0L
-            if(duration>0)Text(formatDuration(duration/1000.0),style=MaterialTheme.typography.labelMedium)
-            TextButton(onClick={playing=true},enabled=uri!=null&&row!=null){
-                Text(if(position>0)"Resume · "+formatDuration(position/1000.0) else "Play in Velox")
-            }
-        }
+    Box(Modifier.size(80.dp,54.dp).clip(RoundedCornerShape(9.dp))
+        .background(MaterialTheme.colorScheme.secondaryContainer)
+        .clickable(enabled=uri!=null,onClickLabel="Play in Velox"){playing=true},contentAlignment=Alignment.Center){
+        Text("▶")
+        if(row!=null&&coverFile(context,entry.id).exists())
+            coil.compose.AsyncImage(coverFile(context,entry.id),"Video preview",Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+        val duration=row?.durationMs?:0L
+        if(duration>0) Text(formatDuration(duration/1000.0),Modifier.align(Alignment.BottomEnd).padding(3.dp)
+            .background(Color.Black.copy(alpha=.76f),RoundedCornerShape(4.dp)).padding(horizontal=4.dp),
+            color=Color.White,style=MaterialTheme.typography.labelSmall,maxLines=1)
     }
     if(playing)uri?.let{local->
         Dialog(onDismissRequest={playing=false},properties=DialogProperties(usePlatformDefaultWidth=false)){

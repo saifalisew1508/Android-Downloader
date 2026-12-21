@@ -94,7 +94,11 @@ class MainActivity : ComponentActivity() {
             fun queue(link:String,title:String?=null,request:MediaRequestContext=MediaRequestContext(),direct:MediaLinkResult?=null){
                 if(title==null&&direct?.playerFile!=true&&mediaSuffix(link)!="m3u8"&&offerManager(link))return
                 appScope.launch {
-                    try {withContext(Dispatchers.IO){if(direct?.playerFile==true)engine.enqueuePlayer(direct)else if(title!=null)engine.enqueueStream(link,title,request)else engine.enqueue(link,direct?.request?:request,direct?.title,direct?.mime)}; requests.trySend(Unit);page="Downloads"}
+                    val source=if(geckoEnabled)gecko.value.current.url else browser.url
+                    try {withContext(Dispatchers.IO){
+                        val jobId=if(direct?.playerFile==true)engine.enqueuePlayer(direct)else if(title!=null)engine.enqueueStream(link,title,request)else engine.enqueue(link,direct?.request?:request,direct?.title,direct?.mime)
+                        LiveTransfers.links[jobId]=LiveTransfers.Links(link,validatedUrl(source),direct?.thumbnail,direct?.thumbnailFrame)
+                    }; requests.trySend(Unit);page="Downloads"}
                     catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,e.message?:"Download could not start",Toast.LENGTH_LONG).show()}
                 }
             }
@@ -122,7 +126,7 @@ class MainActivity : ComponentActivity() {
                     while(true){
                         val snapshot=withContext(Dispatchers.IO){runCatching{engine.list()}.getOrNull()}
                         if(snapshot!=null)transfersFlow.value=snapshot
-                        if(snapshot!=null&&snapshot.none{it.active&&!it.pausedStream})requests.receive()
+                        if(snapshot!=null&&snapshot.none{it.active&&!(it.stream&&it.pausedStream)})requests.receive()
                         else withTimeoutOrNull(1000L){requests.receive()}
                     }
                 }
@@ -317,21 +321,23 @@ class MainActivity : ComponentActivity() {
                     Text(if(scanning)"Checking Downloads/Velox…" else "Find saved files in Downloads/Velox")
                 }
                 if(filesOnly||transfers.isNotEmpty()){
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(if(filesOnly) "Saved files" else "Transfers", style = MaterialTheme.typography.titleLarge)
-                    if(filesOnly)TextButton(onClick={convertUri=null;converter=true}){Text("Convert to MP4")} else Text("${transfers.count { it.active }} active", style = MaterialTheme.typography.labelLarge)
-                }
-                if(!filesOnly) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("All", "Active", "Completed", "Failed")) { name ->
-                        FilterChip(selected = statusFilter == name, onClick = { statusFilter = name }, label = { Text(name) })
+                    var types by remember{mutableStateOf(false)}
+                    LazyRow(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        item{
+                            Box{
+                                FilterChip(selected=kindFilter!="All types",onClick={types=true},label={Text(kindFilter+" ▾")})
+                                DropdownMenu(expanded=types,onDismissRequest={types=false}){
+                                    (listOf("All types")+MediaKind.entries.map{it.label}).forEach{kind->
+                                        DropdownMenuItem(text={Text(kind)},onClick={kindFilter=kind;types=false})
+                                    }
+                                }
+                            }
+                        }
+                        if(filesOnly)item{TextButton(onClick={convertUri=null;converter=true}){Text("Convert to MP4")}}
+                        else items(listOf("All","Active","Completed","Failed")){status->
+                            FilterChip(selected=statusFilter==status,onClick={statusFilter=status},label={Text(status)})
+                        }
                     }
-                }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("All types") + MediaKind.entries.map { it.label }) { name ->
-                        FilterChip(selected = kindFilter == name, onClick = { kindFilter = name }, label = { Text(name) })
-                    }
-                }
                 }
                 if (filtered.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -342,53 +348,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else {
-                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(filtered, key = { it.id }) { entry ->
-                            GlassPanel(Modifier.fillMaxWidth(),22) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(entry.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    if(entry.complete&&entry.kind==MediaKind.VIDEO)LocalVideo(entry,engine)
-                                    Text(if(settings.downloadDetails)"${entry.kind.label} · ${entry.label}" else entry.label, style = MaterialTheme.typography.labelMedium)
-                                    if (entry.active && !entry.pausedStream) {
-                                        val progress = entry.progress
-                                        if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                        else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                                    }
-                                    val size = Formatter.formatShortFileSize(this@MainActivity, entry.bytes.coerceAtLeast(0))
-                                    if(settings.downloadDetails)Text(if (entry.total > 0) "$size / ${Formatter.formatShortFileSize(this@MainActivity, entry.total)}" else size,
-                                        style = MaterialTheme.typography.bodySmall)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (entry.complete) TextButton(onClick = {
-                                            try { engine.open(entry.id) } catch (_: Exception) {
-                                                scope.launch { snack.showSnackbar("No compatible app or file unavailable") }
-                                            }
-                                        }) { Text("Open") }
-                                        if(entry.complete&&entry.kind.label=="Video")TextButton(onClick={convertUri=engine.localUri(entry.id);converter=true}){Text("Convert")}
-                                        if(entry.stream && (entry.pausedStream || entry.status==android.app.DownloadManager.STATUS_RUNNING)){
-                                            TextButton(onClick={
-                                                scope.launch{
-                                                    try{
-                                                        withContext(Dispatchers.IO){
-                                                            if(entry.pausedStream)engine.resumeStream(entry.id)else engine.pauseStream(entry.id)
-                                                        }
-                                                        refresh()
-                                                    }catch(e:Exception){
-                                                        if(e is kotlinx.coroutines.CancellationException)throw e
-                                                        snack.showSnackbar(e.message?:"Transfer could not be changed")
-                                                    }
-                                                }
-                                            }){Text(if(entry.pausedStream)"Resume" else "Pause")}
-                                        }
-                                        if(entry.failed&&entry.url.isBlank())Text("Reopen the website link to retry",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                                        if (entry.failed&&entry.url.isNotBlank()) TextButton(enabled = !submitting, onClick = { download(entry.url,streamTitle=if(entry.stream)entry.name else null) }) { Text("Retry") }
-                                        TextButton(onClick = {
-                                            if(!filesOnly&&entry.complete&&settings.choice("removal","Ask each time")=="Remove from history")forget(entry)
-                                            else deleting=entry
-                                        }) { Text(if(entry.active)"Cancel" else if(!filesOnly&&entry.complete)"Remove" else "Delete") }
-                                    }
-                                }
-                            }
+                    LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=16.dp)){
+                        items(filtered,key={it.id}){entry->
+                            CompactDownload(entry,engine,settings.downloadDetails,!filesOnly,
+                                refresh={refresh()},notice={message->scope.launch{snack.showSnackbar(message)}},
+                                retry={download(entry.url,streamTitle=if(entry.stream)entry.name else null)},
+                                convert={convertUri=engine.localUri(entry.id);converter=true},
+                                forget={forget(entry)},delete={deleting=entry})
                         }
                     }
                 }
@@ -400,7 +366,7 @@ class MainActivity : ComponentActivity() {
                 title = { Text(if (entry.active) "Cancel download?" else "Delete download?") },
                 text = { Column{
                     Text("Delete removes the file from your device.")
-                    if(entry.complete&&!filesOnly&&settings.choice("removal","Ask each time")=="Ask each time"){
+                    if(entry.complete&&!filesOnly){
                         TextButton(onClick={forget(entry)}){Text("Remove from history only")}
                     }
                 } },

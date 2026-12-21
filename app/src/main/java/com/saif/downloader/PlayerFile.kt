@@ -76,6 +76,7 @@ internal object PlayerFiles {
                     val bytes=ByteArray(65536)
                     while(true){
                         currentCoroutineContext().ensureActive()
+                        LiveTransfers.beforeRead(id)
                         val count=input.read(bytes)
                         if(count<0)break
                         out.write(bytes,0,count)

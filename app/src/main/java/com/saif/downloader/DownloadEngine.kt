@@ -13,7 +13,7 @@ data class Transfer(
 ) {
     val complete get() = status == DownloadManager.STATUS_SUCCESSFUL
     val failed get() = status == DownloadManager.STATUS_FAILED
-    val pausedStream get() = stream && status==DownloadManager.STATUS_PAUSED
+    val pausedStream get() = id<0 && status==DownloadManager.STATUS_PAUSED
     val active get() = !complete && !failed
     val kind get() = kindOf(name, mime)
     val progress get() = if (total > 0) (bytes.toDouble() / total).toFloat().coerceIn(0f, 1f) else null
@@ -50,30 +50,9 @@ class DownloadEngine(private val context: Context) {
         if(mediaSuffix(url)=="m3u8")return@synchronized enqueueStream(url,title?:"Video",contextHeaders)
         require(mediaSuffix(url)!="mpd"){"DASH stream download is not supported yet"}
         val originalName = safeFileName(title?.takeIf{it.substringAfterLast('.',"").matches(Regex("[a-zA-Z0-9]{1,8}"))}?:URLUtil.guessFileName(url, null, mime))
-        val suffix = java.util.UUID.randomUUID().toString().take(8)
-        val dot = originalName.lastIndexOf('.')
-        val filename = if (dot > 0) originalName.substring(0, dot) + "-" + suffix + originalName.substring(dot)
-            else "$originalName-$suffix"
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle(title?.takeIf{it.isNotBlank()}?.take(160)?:originalName)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setAllowedOverMetered(!AppSettings(context).wifiOnly)
-            .setAllowedOverRoaming(false)
-        val kind=kindOf(originalName,mime).label
-        val location=AppSettings(context).destination()
-        val directory=when(kind){"Video"->Environment.DIRECTORY_MOVIES;"Image"->Environment.DIRECTORY_PICTURES;"Audio"->Environment.DIRECTORY_MUSIC;else->Environment.DIRECTORY_DOWNLOADS}
-        if(location.startsWith("content:")){
-            return@synchronized streams.enqueueFile(url,filename,mime,location,contextHeaders).also{AppSettings(context).markQueued(it)}
-        }
-        when(location){
-            "In-app"->request.setDestinationInExternalFilesDir(context,Environment.DIRECTORY_DOWNLOADS,filename)
-            "Media library"->request.setDestinationInExternalPublicDir(directory,filename)
-            else->request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,"Velox/"+filename)
-        }
-        contextHeaders.headers().forEach{(name,value)->request.addRequestHeader(name,value)}
-        if(mime?.startsWith("video/")==true||mime?.startsWith("audio/")==true||mime?.startsWith("image/")==true)request.setMimeType(mime)
-        if (AppSettings(context).wifiOnly) request.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI)
-        manager.enqueue(request).also{AppSettings(context).markQueued(it)}
+        val settings=AppSettings(context)
+        streams.enqueueFile(url,originalName,mime,settings.destination(),contextHeaders)
+            .also { settings.markQueued(it) }
     }
 
     fun list(): List<Transfer> {
@@ -137,6 +116,40 @@ class DownloadEngine(private val context: Context) {
             }
         }
         found
+    }
+
+    fun rename(entry:Transfer, name:String) {
+        require(entry.complete && entry.id < 0)
+        val next=name.trim()
+        require(next.isNotEmpty() && next !in listOf(".","..") && next.none { it=='/' || it=='\\' || it.isISOControl() }) { "Invalid file name" }
+        val uri=checkNotNull(localUri(entry.id))
+        val resolver=context.contentResolver
+        val column=android.provider.OpenableColumns.DISPLAY_NAME
+        fun actual(u:Uri)=resolver.query(u,arrayOf(column),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null }
+        val old=checkNotNull(actual(uri))
+        val ext=old.substringAfterLast('.', "")
+        val target=if(ext.isEmpty() || next.endsWith("."+ext,true)) next else "$next.$ext"
+        require(target.toByteArray().size<=240) { "File name too long" }
+        if(target==old)return
+        val updated=when {
+            android.provider.DocumentsContract.isDocumentUri(context,uri) ->
+                checkNotNull(android.provider.DocumentsContract.renameDocument(resolver,uri,target))
+            uri.authority==android.provider.MediaStore.AUTHORITY -> {
+                check(resolver.update(uri,android.content.ContentValues().apply { put(column,target) },null,null)>0)
+                uri
+            }
+            uri.authority==context.packageName+".files" -> {
+                val folder=checkNotNull(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS))
+                val file=java.io.File(folder,old)
+                val to=java.io.File(folder,target)
+                fun share(f:java.io.File)=androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".files",f)
+                check(share(file)==uri && !to.exists() && file.renameTo(to)) { "Name in use or file unavailable" }
+                share(to)
+            }
+            else -> error("Rename unavailable for this folder")
+        }
+        val saved=runCatching { actual(updated) }.getOrNull() ?: target
+        streams.update(entry.id){it.put("title",saved).put("output",updated.toString())}
     }
 
     fun remove(id: Long) { if(id<0)streams.remove(id)else manager.remove(id); coverFile(context,id).delete();VideoLibrary.get(context).remove(id) }

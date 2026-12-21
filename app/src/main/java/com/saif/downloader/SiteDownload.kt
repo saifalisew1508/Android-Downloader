@@ -45,6 +45,7 @@ internal object Attachments {
                     val buffer=ByteArray(128*1024)
                     while(true){
                         currentCoroutineContext().ensureActive()
+                        LiveTransfers.beforeRead(id)
                         val n=input.read(buffer)
                         if(n<0)break
                         if(n==0)continue
@@ -114,9 +115,10 @@ internal fun SiteDownload(browser:GeckoBrowser,response:WebResponse,onQueued:()-
                 cancel();Toast.makeText(context,"Connect to Wi-Fi to download",1).show()
             }else{
                 browser.attachment=null
+                val source=browser.current.url
                 browser.fileScope.launch{
                     try{
-                        StreamStore(context).enqueueAttachment(response,name,type,length)
+                        StreamStore(context).enqueueAttachment(response,name,type,length,source)
                         withContext(Dispatchers.Main){onQueued()}
                     }catch(e:Exception){
                         response.discardBody()

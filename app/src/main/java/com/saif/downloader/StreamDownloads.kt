@@ -30,6 +30,20 @@ import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
 /** An independent, deliberately bounded downloader for clear, muxed VOD HLS playlists. */
+// A live response may be single-use. Suspend reads without replaying its URL.
+internal object LiveTransfers {
+    data class Links(val link:String, val page:String?, val poster:String?=null, val frame:String?=null)
+    val links=java.util.Collections.synchronizedMap(object:LinkedHashMap<Long,Links>(){
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Long,Links>?)=size>48
+    })
+    private val held=java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    fun hold(id:Long){held.add(id)}
+    fun release(id:Long){held.remove(id)}
+    suspend fun beforeRead(id:Long){
+        while(id in held) kotlinx.coroutines.delay(150)
+    }
+}
+
 class StreamStore(private val context: Context) {
     private val prefs=context.getSharedPreferences("stream_jobs",Context.MODE_PRIVATE)
     companion object { private val lock=Any() }
@@ -56,7 +70,7 @@ class StreamStore(private val context: Context) {
         WorkManager.getInstance(context).enqueue(request)
         return id
     }
-    fun enqueueAttachment(response:org.mozilla.geckoview.WebResponse,name:String,mime:String,length:Long){
+    fun enqueueAttachment(response:org.mozilla.geckoview.WebResponse,name:String,mime:String,length:Long,page:String?=null){
         val settings=AppSettings(context)
         val id=synchronized(lock){
             var key=-System.currentTimeMillis()
@@ -68,6 +82,7 @@ class StreamStore(private val context: Context) {
         val job=JSONObject().put("file",true).put("attachment",true).put("title",name).put("mime",mime)
             .put("total",length).put("location",settings.destination()).put("folder",settings.destinationLabel())
             .put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING)
+        LiveTransfers.links[id]=LiveTransfers.Links(response.uri,page)
         Attachments.register(id,response)
         try{
             check(put(id,job)){"Could not record transfer"}
@@ -105,18 +120,28 @@ class StreamStore(private val context: Context) {
             .build()
 
     fun pause(id:Long)=update(id){j->
-        if(j.optInt("status")==DownloadManager.STATUS_RUNNING)
-            j.put("pause",true).put("detail","Pausing after current segments")
+        if(j.optInt("status")==DownloadManager.STATUS_RUNNING){
+            if(j.optBoolean("file") || j.optBoolean("player")){
+                LiveTransfers.hold(id)
+                j.put("status",DownloadManager.STATUS_PAUSED).put("detail","Paused")
+            }else j.put("pause",true).put("detail","Pausing after current segments")
+        }
     }
     fun resume(id:Long)=synchronized(lock){
         val j=get(id)?:error("Transfer no longer exists")
         check(j.optInt("status")==DownloadManager.STATUS_PAUSED){"Transfer is not paused"}
+        if(j.optBoolean("file") || j.optBoolean("player")){
+            put(id,j.put("status",DownloadManager.STATUS_RUNNING).put("detail","Downloading"))
+            LiveTransfers.release(id)
+            return@synchronized Unit
+        }
         val request=work(id)
         put(id,j.put("pause",false).put("detail","Queued").put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
         WorkManager.getInstance(context).enqueue(request)
         Unit
     }
     fun remove(id:Long) {
+        LiveTransfers.links.remove(id)
         Attachments.close(id)
         PlayerFiles.pending.remove(id)
         val record=get(id)?:return
@@ -125,6 +150,7 @@ class StreamStore(private val context: Context) {
             record.remove("output")
         }
         synchronized(lock){prefs.edit().remove(id.toString()).commit()}
+        LiveTransfers.release(id)
         record.optString("work").takeIf{it.isNotBlank()}?.let{WorkManager.getInstance(context).cancelWorkById(UUID.fromString(it))}
         record.optString("output").takeIf{it.isNotBlank()}?.let{runCatching{removeOutput(context,Uri.parse(it))}}
     }
@@ -228,7 +254,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
     override suspend fun doWork():Result=withContext(Dispatchers.IO) {
         val record=store.get(id)?:return@withContext Result.failure()
         if(record.optInt("status")==DownloadManager.STATUS_SUCCESSFUL)return@withContext Result.success()
-        if(record.optString("work")!=workerParamsId.toString() || record.optInt("status")==DownloadManager.STATUS_PAUSED)return@withContext Result.success()
+        if(record.optString("work")!=workerParamsId.toString() || (record.optInt("status")==DownloadManager.STATUS_PAUSED && !record.optBoolean("file") && !record.optBoolean("player")))return@withContext Result.success()
         val resolver=applicationContext.contentResolver
         var output:Uri?=record.optString("output").takeIf{it.isNotBlank()}?.let(Uri::parse)
         val folder=File(applicationContext.cacheDir,"stream-"+workerParamsId)
@@ -258,6 +284,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                         val buf=ByteArray(65536)
                         while(true){
                             coroutineContext.ensureActive()
+                            LiveTransfers.beforeRead(id)
                             val n=input.read(buf)
                             if(n<0)break
                             out.write(buf,0,n);bytes+=n
@@ -268,7 +295,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                     check(bytes>0&&(c.contentLengthLong<0||c.contentLengthLong==bytes)){"Incomplete download"}
                     coroutineContext.ensureActive()
                     finishOutput(applicationContext,dest)
-                    store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",bytes).put("total",bytes)}
+                    store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",bytes).put("total",bytes).put("detail","")}
                     return@withContext Result.success()
                 }finally{c.disconnect()}
             }
@@ -346,7 +373,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                 else->e.message?.take(140)?:"File transfer failed"
             } else if(e is MediaHttpException)mediaHttpFailure(e.code) else if(record.optBoolean("player")&&e !is IllegalStateException&&e !is IllegalArgumentException)"Video transfer interrupted" else e.message?.take(180)?:"Stream download failed").remove("output")}
             Result.failure()
-        }finally{if(record.optBoolean("attachment"))Attachments.close(id);folder.deleteRecursively()}
+        }finally{LiveTransfers.release(id);if(record.optBoolean("attachment"))Attachments.close(id);folder.deleteRecursively()}
     }
 }
 
