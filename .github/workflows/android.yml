@@ -164,3 +164,14 @@ jobs:
           name: android-downloader-emulator-diagnostics
           path: diagnostics/
           if-no-files-found: warn
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: velox-ios
+          path: ios/dist/*
+          if-no-files-found: error
