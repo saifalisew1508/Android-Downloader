@@ -1,4 +1,16 @@
-# Android Downloader
+# Velox • Android and iOS
+
+[Versioned downloads and changelogs](https://github.com/saifalisew1508/Android-Downloader/releases) · [Play Store preparation](PLAY-STORE.md)
+
+Versioned GitHub downloads start with [0.24.0](releases/0.24.0.md). Select a release for a particular version. The Android APKs are test builds. The Play bundle filename records its signing status. GitHub publishing does not submit to a store.
+
+For a new release, increment versionCode and versionName in app/build.gradle.kts and add releases/VERSION.md for that version before merging to main. One successful main build publishes all platform artifacts and SHA-256 checksums together. Published versions are never overwritten.
+
+## iOS preview
+
+On an Apple Silicon Mac with Xcode, run `bash ios/build.sh` and optionally `bash ios/smoke.sh` with RUNNER_TEMP set to an empty temporary directory. The app uses UIKit and WebKit on iOS 16+. Extract the arm64 simulator archive and drag Velox.app onto an iPhone simulator. The unsigned device IPA requires appropriate signing and provisioning. This first iOS version supports browsing, visual tabs, direct file downloads and sharing. Advanced Android media detection and extension features are Android-only.
+
+## Android development notes
 
 ## 0.13.0 • Browser settings and media
 
@@ -19,7 +31,7 @@ Use Gradle 9.6.0, JDK 17 and Android SDK 37.2. Minimum API 29, target 36.
 - Run `node scripts/media-bridge.test.cjs` for the simulated media player.
 - Run `gradle -PdeviceApks :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest` then `python3 scripts/device_apks.py`. Each test APK must include one Gecko engine. Choose arm64-v8a, armeabi-v7a or x86_64. The workflow captures six emulator screenshots separately.
 - Run `gradle :app:bundleRelease` without the test property for the R8-optimized Play bundle. CI uses bundletool to validate it and estimate compressed delivery sizes. Neither the bundle size nor an extracted universal APK represents a single device download.
-- The CI AAB is unsigned. Sign a release with your private upload key using Android Studio Generate Signed Bundle or `jarsigner` before Play Console upload. Keep keys and passwords outside source control. The temporary key used for size measurement never signs the upload bundle. Retain the corresponding mapping file for debugging.
+- The intermediate CI AAB is unsigned. Check the GitHub Release asset name before local signing. Sign a release with your private upload key using Android Studio Generate Signed Bundle or `jarsigner` before Play Console upload. Keep keys and passwords outside source control. The temporary key used for size measurement never signs the upload bundle. Retain the corresponding mapping file for debugging.
 - Verify the signed bundle on a Play internal test track including a 16 KB page-size device before rollout. No automated publication occurs.
 
 ## Earlier versions
@@ -75,3 +87,4 @@ Per-tab, per-page probe cache retains success and failure until navigation or ma
 ### v0.11 — Gecko browser foundation
 The default engine is Mozilla GeckoView (MPL 2.0), with original app branding and UI. Browser menu provides signed AMO XPI installation/permission prompts, add-on enable/disable, remove and options, plus browser-specific encrypted DNS providers. Existing WebView engine is selectable as a compatibility fallback. A privileged built-in extension observes HTML video sources and manifest requests associated with blob playback, and passes bounded metadata to the existing media verification/download engine. DRM, blocked responses and unsupported segmented media are not bypassed. Firefox account sync, extension toolbar popups, password management, and all Firefox Android UI features are not included in this first migration.
 Mozilla GeckoView source and license: https://firefox-source-docs.mozilla.org/mobile/android/geckoview/ and https://www.mozilla.org/MPL/2.0/. Mozilla/Firefox names identify the upstream engine only, not this app's branding.
+
