@@ -66,7 +66,7 @@ internal object Attachments {
             store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",count).put("total",count)
                 .put("detail","Saved · "+record.optString("folder","Velox"))}
             complete=true
-        }finally{if(!complete)runCatching{resolver.delete(uri,null,null)}}
+        }finally{if(!complete)runCatching{removeOutput(context,uri)}}
     }
 }
 
@@ -79,13 +79,14 @@ internal fun attachmentName(url:String,disposition:String?,type:String?):String{
     return safeFileName(explicit?.takeIf{it.isNotBlank()}?:URLUtil.guessFileName(url,disposition,type))
 }
 
+internal fun fullFileRange(header:String?):Long?{
+    val range=Regex("""bytes 0-(\d+)/(\d+)""",RegexOption.IGNORE_CASE).matchEntire(header.orEmpty().trim())?:return null
+    val total=range.groupValues[2].toLongOrNull()?:return null
+    return total.takeIf{it>0&&range.groupValues[1].toLongOrNull()==it-1}
+}
+
 internal fun WebResponse.fullLength():Long?{
-    if(statusCode==206){
-        val range=Regex("""bytes 0-(\d+)/(\d+)""",RegexOption.IGNORE_CASE).matchEntire(header("Content-Range").orEmpty().trim())?:return null
-        val total=range.groupValues[2].toLongOrNull()?:return null
-        if(total<=0||range.groupValues[1].toLongOrNull()!=total-1)return null
-        return total
-    }
+    if(statusCode==206)return fullFileRange(header("Content-Range"))
     if(statusCode!=200)return null
     val encoding=header("Content-Encoding").orEmpty()
     return if(encoding.isBlank()||encoding.equals("identity",true))header("Content-Length")?.toLongOrNull()?:-1L else -1L

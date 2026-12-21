@@ -30,11 +30,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
+      - run: node scripts/media-bridge.test.cjs
+      - run: gradle :app:assembleDebug :app:testDebugUnitTest -PdeviceApks --no-daemon
       - if: github.event_name == 'workflow_dispatch'
-        run: node scripts/media-bridge.test.cjs
-      - run: gradle :app:assembleDebug -PdeviceApks --no-daemon
-      - if: github.event_name == 'workflow_dispatch'
-        run: gradle :app:testDebugUnitTest :app:assembleDebugAndroidTest --no-daemon
+        run: gradle :app:assembleDebugAndroidTest --no-daemon
       - name: Verify native payloads
         run: python3 scripts/device_apks.py
       - uses: actions/upload-artifact@v4

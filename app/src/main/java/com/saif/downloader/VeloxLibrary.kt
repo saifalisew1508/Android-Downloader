@@ -127,3 +127,6 @@ internal fun AppSettings.searchUrl(engine:String,input:String):String{
     val q=Uri.encode(input)
     return if("%s" in template)template.replace("%s",q)else template+q
 }
+
+internal fun AppSettings.recordVisit(url:String):Boolean = historyEnabled && validatedUrl(url)!=null &&
+    (searchHistory||providers().values.none{url.startsWith(it.substringBefore("%s"),ignoreCase=true)})

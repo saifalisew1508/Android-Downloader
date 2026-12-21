@@ -193,7 +193,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         if(add){
                             var label by remember{mutableStateOf("")}
                             var url by remember{mutableStateOf("")}
-                            val valid=label.isNotBlank()&&label !in listOf("Same as normal","Bookmarks","Tabs","History","Search settings")&&label !in providers&&'|' !in label&&
+                            val valid=label.isNotBlank()&&label==label.trim()&&label.none{it.isISOControl()}&&label !in listOf("Same as normal","Bookmarks","Tabs","History","Search settings")&&label !in providers&&'|' !in label&&
                                 url.startsWith("https://")&&"%s" in url.substringAfter("://","").substringAfter('/',"")&&
                                 validatedUrl(url.replace("%s","test"))!=null
                             AlertDialog(onDismissRequest={add=false},title={Text("Add search engine")},text={Column{
@@ -243,6 +243,8 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         toggle("Autocomplete URLs","complete",true)
                     }
                     "Accessibility"->{
+                        toggle("Keyboard compatibility for website search","searchIme",true)
+                        Text("Reduces autocorrect interference in web search boxes. Turn off to use normal keyboard suggestions.",Modifier.padding(horizontal=18.dp),style=MaterialTheme.typography.bodySmall)
                         var auto by remember{mutableStateOf(settings.choice("zoom","System")=="System")}
                         var scale by remember{mutableFloatStateOf(settings.choice("zoom","100").toFloatOrNull()?:100f)}
                         fun applySize(){settings.choose("zoom",if(auto)"System" else scale.toInt().toString());browser.applyPreferences()}

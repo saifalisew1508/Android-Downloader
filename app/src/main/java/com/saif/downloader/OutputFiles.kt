@@ -42,3 +42,17 @@ internal fun finishOutput(context:Context,uri:Uri){
         put(MediaStore.MediaColumns.IS_PENDING,0)
     },null,null)>0){"Could not publish download"}
 }
+
+internal fun removeOutput(context:Context,uri:Uri){
+    val resolver=context.contentResolver
+    try{
+        if(DocumentsContract.isDocumentUri(context,uri)){
+            check(DocumentsContract.deleteDocument(resolver,uri)){"Could not delete file"}
+        }else{
+            val deleted=resolver.delete(uri,null,null)
+            if(deleted==0)check(resolver.openFileDescriptor(uri,"r")?.use{false}?:true){"Could not delete file"}
+        }
+    }catch(_:java.io.FileNotFoundException){
+        // Already removed outside Velox.
+    }
+}

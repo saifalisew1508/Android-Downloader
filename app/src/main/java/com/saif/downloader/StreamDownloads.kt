@@ -120,9 +120,13 @@ class StreamStore(private val context: Context) {
         Attachments.close(id)
         PlayerFiles.pending.remove(id)
         val record=get(id)?:return
+        if(record.optInt("status")==DownloadManager.STATUS_SUCCESSFUL){
+            record.optString("output").takeIf{it.isNotBlank()}?.let{removeOutput(context,Uri.parse(it))}
+            record.remove("output")
+        }
         synchronized(lock){prefs.edit().remove(id.toString()).commit()}
         record.optString("work").takeIf{it.isNotBlank()}?.let{WorkManager.getInstance(context).cancelWorkById(UUID.fromString(it))}
-        record.optString("output").takeIf{it.isNotBlank()}?.let{runCatching{context.contentResolver.delete(Uri.parse(it),null,null)}}
+        record.optString("output").takeIf{it.isNotBlank()}?.let{runCatching{removeOutput(context,Uri.parse(it))}}
     }
     fun open(id:Long) {
         val j=get(id)?:error("Stream file unavailable")
@@ -140,11 +144,12 @@ internal fun parseClearVodHls(text:String,base:String):ClearPlaylist {
     require(lines.none{(it.startsWith("#EXT-X-KEY:")||it.startsWith("#EXT-X-SESSION-KEY:"))&&!it.contains("METHOD=NONE")}){"Encrypted stream not supported"}
     require(lines.none{it.startsWith("#EXT-X-BYTERANGE")||it.startsWith("#EXT-X-DISCONTINUITY")||it.startsWith("#EXT-X-GAP")}){"This playlist requires a more advanced muxer"}
     require(lines.any{it.startsWith("#EXTINF:")}){"No media segments"}
-    fun resolve(value:String)=validatedUrl(URI(base).resolve(value).toString())?:error("Invalid media URL")
+    fun resolve(value:String)=resolveMediaRedirect(base,value)?:error("Invalid media URL")
     val maps=lines.filter{it.startsWith("#EXT-X-MAP:")}
     require(maps.distinct().size<=1&&maps.none{it.contains("BYTERANGE")}){"Multiple initialization sections are unsupported"}
     val init=maps.firstOrNull()?.let{Regex("URI=\"([^\"]+)\"").find(it)?.groupValues?.get(1)?.let(::resolve)?:error("Invalid initialization section")}
     val segments=lines.filterNot{it.startsWith("#")}.map(::resolve)
+    require(segments.size==lines.count{it.startsWith("#EXTINF:")}){"Missing media segment"}
     require(segments.isNotEmpty()&&segments.size<=30000){"Invalid segment count"}
     return ClearPlaylist(segments,init)
 }
@@ -230,16 +235,20 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         try {
             setForeground(foreground(record.optString("title")))
             if(record.optBoolean("attachment")){
-                output?.let{runCatching{resolver.delete(it,null,null)}}
+                output?.let{runCatching{removeOutput(applicationContext,it)}}
                 output=null
                 Attachments.write(applicationContext,store,id,record)
                 return@withContext Result.success()
             }
             if(record.optBoolean("file")){
-                output?.let{runCatching{resolver.delete(it,null,null)}}
+                output?.let{runCatching{removeOutput(applicationContext,it)}}
                 val c=connection(record.getString("url"))
                 try{
+                    require(c.responseCode==200||fullFileRange(c.getHeaderField("Content-Range"))!=null){"Partial file received"}
                     val mime=c.contentType?.substringBefore(';')?:record.getString("mime")
+                    if(record.getString("mime").substringBefore('/') in listOf("video","audio","image")){
+                        check(!mime.startsWith("text/",true)&&!mime.contains("json",true)){"Expected media, received a web page"}
+                    }
                     val dest=createOutput(applicationContext,record.getString("location"),record.getString("title"),mime)
                     output=dest
                     store.update(id){it.put("output",dest.toString()).put("status",DownloadManager.STATUS_RUNNING).put("mime",mime).put("total",c.contentLengthLong)}
@@ -256,7 +265,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                             if(now-last>800){last=now;store.update(id){it.put("bytes",bytes)}}
                         }
                     }}
-                    check(c.contentLengthLong<0||c.contentLengthLong==bytes){"Incomplete download"}
+                    check(bytes>0&&(c.contentLengthLong<0||c.contentLengthLong==bytes)){"Incomplete download"}
                     coroutineContext.ensureActive()
                     finishOutput(applicationContext,dest)
                     store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",bytes).put("total",bytes)}
@@ -264,7 +273,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                 }finally{c.disconnect()}
             }
             if(record.optBoolean("player")){
-                output?.let{runCatching{resolver.delete(it,null,null)}}
+                output?.let{runCatching{removeOutput(applicationContext,it)}}
                 output=null
                 PlayerFiles.save(applicationContext,store,id,record)
                 PlayerFiles.pending.remove(id)
@@ -275,7 +284,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             val master=parseHls(raw.first,raw.second)?:error("Invalid HLS playlist")
             require(!master.isProtected){"Encrypted stream not supported"}
             if(master.variants.isNotEmpty()){
-                require(!raw.first.contains("TYPE=AUDIO")){"Separate audio tracks require a muxer"}
+                require(!master.requiresMuxer){"Separate audio tracks require a muxer"}
                 val variant=master.variants.maxByOrNull{it.bandwidth?:0}?.url?:error("No playable quality")
                 raw=manifest(variant)
             }
@@ -287,7 +296,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             val size=output?.let{uri->runCatching{resolver.openFileDescriptor(uri,"r")?.use{it.statSize}}.getOrNull()}?:-1L
             var index=resumeIndex(identity==record.optString("identity"),record.optInt("next"),links.size,record.optLong("bytes"),size)
             if(index==0){
-                output?.let{runCatching{resolver.delete(it,null,null)}}
+                output?.let{runCatching{removeOutput(applicationContext,it)}}
                 output=null
             }
             folder.deleteRecursively()
@@ -328,7 +337,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             Result.success()
         }catch(e:Exception){
             if(e is CancellationException && store.get(id)!=null)throw e
-            output?.let{runCatching{applicationContext.contentResolver.delete(it,null,null)}}
+            output?.let{runCatching{removeOutput(applicationContext,it)}}
             if(e is CancellationException)throw e
             PlayerFiles.pending.remove(id)
             store.update(id){it.put("status",DownloadManager.STATUS_FAILED).put("detail",if(record.optBoolean("attachment"))when(e){

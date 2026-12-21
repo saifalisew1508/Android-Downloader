@@ -92,7 +92,11 @@ class AppSettings(context: Context) {
         get()=prefs.getBoolean("cookies",true)
         set(value){prefs.edit().putBoolean("cookies",value).apply();CookieManager.getInstance().setAcceptCookie(value)}
     fun values(key:String): List<String> = prefs.getString(key,"").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
-    fun save(key:String,values:List<String>){prefs.edit().putString(key,values.distinct().take(100).joinToString("\n")).apply()}
+    fun save(key:String,values:List<String>){
+        val clean=values.map{it.replace('\n',' ').replace('\r',' ')}
+        val entries=if(key=="tabs"||key=="gecko_tabs")clean else clean.distinct()
+        prefs.edit().putString(key,entries.take(100).joinToString("\n")).apply()
+    }
 }
 
 @Composable

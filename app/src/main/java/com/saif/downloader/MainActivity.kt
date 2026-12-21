@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
                 if(externalPage.isNotBlank()){
                     page="Browser";geckoEnabled=true
                     val b=gecko.value
-                    if(b.tabs.size<20){
+                    if(b.tabs.count{it.privateMode==b.current.privateMode}<20){
                         b.newTab(externalPage,privateMode=b.current.privateMode)
                         if(socialPage(externalPage))Toast.makeText(this@MainActivity,"Play the post, then tap the download arrow to see available media",1).show()
                     }else android.widget.Toast.makeText(this@MainActivity,"Close a tab before opening another link",1).show()
@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(widgetSearch){if(widgetSearch){
                 page="Browser";geckoEnabled=true
                 val b=gecko.value
-                if(b.current.url.isNotEmpty())b.newTab(privateMode=b.current.privateMode)
+                if(b.current.url.isNotEmpty()&&b.tabs.count{it.privateMode==b.current.privateMode}<20)b.newTab(privateMode=b.current.privateMode)
                 b.focusAddress=true;widgetSearch=false
             }}
             DisposableEffect(Unit){onDispose{if(gecko.isInitialized())gecko.value.close()}}

@@ -92,7 +92,7 @@ internal object PlayerFiles {
                 finishOutput(context,dest)
                 store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",n).put("total",n).put("detail","")}
                 complete=true
-            }finally{if(!complete)runCatching{resolver.delete(dest,null,null)}}
+            }finally{if(!complete)runCatching{removeOutput(context,dest)}}
         }
     }
 }

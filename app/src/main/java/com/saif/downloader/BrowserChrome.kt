@@ -54,6 +54,7 @@ internal val searchEngines=linkedMapOf(
 )
 
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:String,open:(String)->Unit){
     val tab=browser.current
     val home=tab.url.isBlank()
@@ -61,7 +62,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     val dark=colors.background.luminance()<0.45f
     val context=LocalContext.current
     val focus=LocalFocusManager.current
-    var address by remember(tab,tab.url){mutableStateOf(tab.url)}
+    var address by remember(tab){mutableStateOf(tab.url)}
     val searchEngines=settings.providers()
     var engine by remember(tab){mutableStateOf(settings.defaultEngine(tab.privateMode))}
     var expanded by remember{mutableStateOf(false)}
@@ -85,6 +86,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         else->colors.background
     }
     var editing by remember(tab){mutableStateOf(false)}
+    LaunchedEffect(tab,tab.url,editing){if(!editing)address=tab.url}
     LaunchedEffect(browser.focusAddress){if(browser.focusAddress&&dialog.isNotEmpty())open("")}
     if(dialog=="Tabs"){
         LaunchedEffect(Unit){editing=false}
@@ -97,7 +99,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     val hidden=!home&&!editing&&tab.hideToolbar&&settings.flag("hideBar",false)
     val shortcut=settings.choice("actionBar","New tab")
     val group=browser.tabs.filter{it.privateMode==tab.privateMode}
-    fun select(target:GeckoTab){focus.clearFocus();browser.selected=browser.tabs.indexOf(target);browser.persist()}
+    fun select(target:GeckoTab){focus.clearFocus();browser.activate(target)}
     fun share(){context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,tab.url),"Share"))}
     LaunchedEffect(browser.focusAddress,dialog){
         if(browser.focusAddress&&dialog.isEmpty()){tab.hideToolbar=false;withFrameNanos{};requester.requestFocus();keyboard?.show();browser.focusAddress=false}
@@ -145,7 +147,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                             (searchEngines.keys.filter{it==settings.defaultEngine(tab.privateMode)||settings.flag("show_"+it,true)}+listOf("Bookmarks","Tabs","History","Search settings")).forEach{name->
                                 DropdownMenuItem(leadingIcon={if(name in searchEngines)ProviderIcon(name,searchEngines[name])else Icon(when(name){"Bookmarks"->Icons.Default.Star;"History"->Icons.Default.DateRange;"Tabs"->Icons.Default.List;else->Icons.Default.Settings},null)},text={Text(name)},onClick={
                                     expanded=false
-                                    if(name in searchEngines){engine=name;address="";requester.requestFocus();keyboard?.show()}else open(name)
+                                    if(name in searchEngines){engine=name;if(address==tab.url)address="";requester.requestFocus();keyboard?.show()}else open(name)
                                 })
                             }
                         }
@@ -234,10 +236,11 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 val domain=Uri.parse(tab.url).host.orEmpty().lowercase()
                 val fill=settings.flag("autofill",true)&&(!tab.privateMode||settings.flag("privateFill",false))&&domain.isNotBlank()&&
                     settings.values("excludedFill").none{domain==it||domain.endsWith("."+it)}
+                val typing by rememberUpdatedState(WindowInsets.isImeVisible)
                 val touch=Modifier.pointerInput(tab){
                     awaitEachGesture {
                         val start=awaitFirstDown(false)
-                        val atTop=tab.scrolled<=0
+                        val atTop=!typing&&tab.scrolled<=0
                         var last=start.position
                         var single=true
                         do{
@@ -251,13 +254,21 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                         if(delta.y>20.dp.toPx())tab.hideToolbar=false
                     }
                 }
-                AndroidView(factory={GeckoView(it).also{v->view=v}},modifier=Modifier.fillMaxSize().then(touch),
+                AndroidView(factory={PageInput(it).also{v->view=v}},modifier=Modifier.fillMaxSize().then(touch),
                     update={v->
-                        if(v.session!=tab.session){v.releaseSession();v.setAutofillEnabled(fill);v.setSession(tab.session)}
+                        v.leaveToolbar={if(editing)focus.clearFocus(force=true)}
+                        v.compatibleSearch=settings.flag("searchIme",true)
+                        v.privateTab=tab.privateMode
+                        if(v.session!==tab.session){
+                            v.beforeSwitch()
+                            v.releaseSession()
+                            v.setAutofillEnabled(fill)
+                            v.setSession(tab.session)
+                        }
                         if(v.getAutofillEnabled()!=fill)v.setAutofillEnabled(fill)
                         v.importantForAutofill=if(fill)android.view.View.IMPORTANT_FOR_AUTOFILL_YES else android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                     },
-                    onRelease={it.releaseSession();view=null})
+                    onRelease={it.leaveToolbar={};it.beforeSwitch();it.releaseSession();if(view===it)view=null})
                 if(tab.sources.isNotEmpty()&&settings.flag("floating",true))MediaHandle(tab.sources.size){open("Find media")}
             }
         }
@@ -422,7 +433,7 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
             LazyVerticalGrid(if(list)GridCells.Fixed(1)else GridCells.Adaptive(148.dp),verticalArrangement=Arrangement.spacedBy(14.dp),horizontalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(16.dp)){
                 items(visible){item->
                     val active=item==browser.current
-                    Surface(onClick={browser.selected=browser.tabs.indexOf(item);browser.persist();close()},shape=RoundedCornerShape(16.dp),border=if(active)BorderStroke(3.dp,colors.primary)else null,color=colors.surface,shadowElevation=2.dp){
+                    Surface(onClick={browser.activate(item);close()},shape=RoundedCornerShape(16.dp),border=if(active)BorderStroke(3.dp,colors.primary)else null,color=colors.surface,shadowElevation=2.dp){
                         Column{
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Text(item.title.ifBlank{item.url.ifBlank{"New tab"}},Modifier.weight(1f).padding(start=12.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)

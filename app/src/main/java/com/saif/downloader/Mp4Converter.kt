@@ -44,7 +44,7 @@ private suspend fun publishMp4(context:Context,file:File):Uri=withContext(Dispat
         }?:error("Could not write output file")
         finishOutput(context,output)
         output
-    }catch(e:Exception){resolver.delete(output,null,null);throw e}
+    }catch(e:Exception){runCatching{removeOutput(context,output)};throw e}
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)

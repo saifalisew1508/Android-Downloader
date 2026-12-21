@@ -48,18 +48,19 @@ fun mediaFormat(url:String,mime:String?=null):String {
 fun lengthFromRange(contentRange:String?):Long?=contentRange?.substringAfterLast('/')?.toLongOrNull()?.takeIf{it>0}
 fun parseHls(text:String,base:String):MediaLinkResult? {
     if(!text.trimStart().startsWith("#EXTM3U"))return null
-    val lines=text.lineSequence().map{it.trim()}.toList()
+    val lines=text.lineSequence().map{it.trim()}.filter{it.isNotEmpty()&&(!it.startsWith("#")||it.startsWith("#EXT"))}.toList()
     val variants=mutableListOf<MediaVariant>()
     lines.forEachIndexed { index,line ->
         if(line.startsWith("#EXT-X-STREAM-INF:")) {
             val res=Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)
             val bandwidth=Regex("(?:^|,)BANDWIDTH=(\\d+)").find(line.substringAfter(':'))?.groupValues?.get(1)?.toLongOrNull()
-            val link=lines.getOrNull(index+1)?.takeUnless{it.startsWith("#")||it.isBlank()}
-                ?.let{runCatching{URI(base).resolve(it).toString()}.getOrNull()}?.let(::validatedUrl)
+            val link=lines.getOrNull(index+1)?.takeUnless{it.startsWith("#")}
+                ?.let{runCatching{resolveMediaRedirect(base,it)}.getOrNull()}?:return@forEachIndexed
             val label=res?.let{"${it.groupValues[2]}p"} ?: bandwidth?.let{"${it/1000} kbps"} ?: "Variant"
             variants+=MediaVariant(label,bandwidth,link,res?.let{it.groupValues[1]+" × "+it.groupValues[2]})
         }
     }
+    if(variants.isEmpty()&&lines.any{it.startsWith("#EXT-X-STREAM-INF:")})return null
     val duration=lines.mapNotNull{if(it.startsWith("#EXTINF:"))it.substringAfter(':').substringBefore(',').toDoubleOrNull() else null}
         .sum().takeIf{it>0 && it.isFinite()}
     val isProtected=lines.any{(it.startsWith("#EXT-X-KEY:")||it.startsWith("#EXT-X-SESSION-KEY:")) && !it.contains("METHOD=NONE")}

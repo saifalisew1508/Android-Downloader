@@ -63,7 +63,9 @@ internal fun Suggestions(browser:GeckoBrowser,s:AppSettings,engine:String,input:
     }
     val rows=linkedMapOf<String,String>()
     if(normal&&term.isNotEmpty()&&s.flag("complete",true)){
-        (s.values("history")+s.values("bookmarks")).mapNotNull{Uri.parse(it).host}
+        val history=if(s.historyEnabled&&s.flag("suggestHistory",true))s.values("history")else emptyList()
+        val bookmarks=if(s.flag("suggestBookmarks",true))s.values("bookmarks")else emptyList()
+        (history+bookmarks).mapNotNull{Uri.parse(it).host}
             .firstOrNull{it.removePrefix("www.").startsWith(term,true)}?.let{rows["https://"+it]="Complete URL"}
     }
     if(term.isEmpty()&&copied!=null)rows[copied]="Clipboard"

@@ -65,6 +65,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     private var tabs by mutableStateOf(if(restored.isEmpty())listOf(Tab(0,""))else restored.mapIndexed{index,url->Tab(index,url)})
     fun persistTabs(){if(settings.restoreTabs)settings.save("tabs",listOf(url)+tabs.filter{it.id!=current}.map{it.url})}
     fun clearSites(){
+        detectedDownload=null
         android.webkit.WebStorage.getInstance().deleteAllData()
         views.values.forEach{(it.parent as? ViewGroup)?.removeView(it);it.clearCache(true);it.clearHistory();it.destroy()}
         views.clear();observed.clear();playback.clear();probes.clear();generations.clear();cosmeticApplied.clear()
@@ -121,6 +122,12 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
             this.settings.allowFileAccess=false
             this.settings.allowContentAccess=false
             this.settings.mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            isFocusable=true
+            isFocusableInTouchMode=true
+            setOnTouchListener{v,event->
+                if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN&&!v.hasFocus())v.requestFocus()
+                false
+            }
             this.settings.setSupportMultipleWindows(false)
             this.settings.safeBrowsingEnabled=true
             this.settings.userAgentString=if(desktop) desktopAgent else WebSettings.getDefaultUserAgent(context)
@@ -153,7 +160,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                     if(closed || !tabs.any {it.id==id}) return
                     cosmeticApplied.remove(id);applyCosmetic(view,id)
                     tabs=tabs.map {if(it.id==id) it.copy(url=if(url=="about:blank") "" else url) else it}
-                    if(this@BrowserSession.settings.historyEnabled && validatedUrl(url)!=null)
+                    if(this@BrowserSession.settings.recordVisit(url))
                         this@BrowserSession.settings.save("history",listOf(url)+this@BrowserSession.settings.values("history"))
                     persistTabs()
                 }
@@ -175,7 +182,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
         val target=validatedUrl(s) ?: (if(!s.contains(' ') && s.contains('.')) validatedUrl("https://"+s) else null)
             ?: settings.searchUrl(settings.defaultEngine(),s)
         val view=getView()
-        if(settings.providers().values.any{target.startsWith(it.substringBefore("%s"))}&&settings.searchHistory)settings.save("searches",listOf(s)+settings.values("searches"))
+        if(settings.searchHistory&&target==settings.searchUrl(settings.defaultEngine(),s))settings.save("searches",listOf(s)+settings.values("searches"))
         tabs=tabs.map {if(it.id==current) it.copy(url=target) else it}
         persistTabs()
         view.loadUrl(target)
