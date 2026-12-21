@@ -88,8 +88,29 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     var editing by remember(tab){mutableStateOf(false)}
     LaunchedEffect(tab,tab.url,editing){if(!editing)address=tab.url}
     LaunchedEffect(browser.focusAddress){if(browser.focusAddress&&dialog.isNotEmpty())open("")}
-    if(dialog=="Tabs"){
-        LaunchedEffect(Unit){editing=false}
+    val allowPreview=settings.flag("previews",true) && !home && !tab.privateMode
+    var reveal by remember(tab,dialog){mutableStateOf(false)}
+    LaunchedEffect(tab,view,tab.url,tab.captureVersion,allowPreview,dialog=="Tabs"){
+        if(dialog=="Tabs")return@LaunchedEffect
+        if(!allowPreview)return@LaunchedEffect
+        kotlinx.coroutines.delay(550)
+        view?.let{takeTabPreview(it,tab,browser)}
+        if(tab.previewImage==null){
+            kotlinx.coroutines.delay(1400)
+            view?.let{takeTabPreview(it,tab,browser)}
+        }
+    }
+    LaunchedEffect(tab,dialog){
+        if(dialog=="Tabs"){
+            editing=false
+            if(allowPreview && view!=null){
+                view?.let{takeTabPreview(it,tab,browser){reveal=true}}
+                kotlinx.coroutines.delay(180)
+            }
+            reveal=true
+        }
+    }
+    if(dialog=="Tabs" && reveal){
         TabGrid(browser,settings.flag("previews",true),settings,open){open("")}
         return
     }
@@ -195,10 +216,6 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 else->Icons.Default.Add
             },shortcut,tint=tint)}
             IconButton(onClick={
-                val page=tab.url
-                if(!home&&!tab.privateMode&&settings.flag("previews",true))view?.capturePixels()?.accept({image->
-                    if(image!=null&&tab in browser.tabs&&page==tab.url)tab.previewImage=android.graphics.Bitmap.createScaledBitmap(image,240,(240f*image.height/image.width).toInt().coerceIn(1,480),true)
-                },{})
                 open("Tabs")
             },modifier=Modifier.semantics{contentDescription="Tabs"}){
                 Text(browser.tabs.count{it.privateMode==tab.privateMode}.toString(),Modifier.border(1.8.dp,tint,RoundedCornerShape(6.dp)).padding(horizontal=7.dp),color=tint,style=MaterialTheme.typography.labelLarge)
@@ -432,18 +449,34 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
             val visible=browser.tabs.filter{it.privateMode==privateMode&&(it.title+" "+it.url).contains(filter,true)}
             if(visible.isEmpty())Text(if(filter.isNotBlank())"No matching tabs" else if(privateMode)"No private tabs" else "No open tabs",Modifier.padding(24.dp))
             LazyVerticalGrid(if(list)GridCells.Fixed(1)else GridCells.Adaptive(148.dp),verticalArrangement=Arrangement.spacedBy(14.dp),horizontalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(16.dp)){
-                items(visible){item->
+                items(visible,key={it.previewKey}){item->
                     val active=item==browser.current
                     Surface(onClick={browser.activate(item);close()},shape=RoundedCornerShape(16.dp),border=if(active)BorderStroke(3.dp,colors.primary)else null,color=colors.surface,shadowElevation=2.dp){
                         Column{
                             Row(verticalAlignment=Alignment.CenterVertically){
-                                Text(item.title.ifBlank{item.url.ifBlank{"New tab"}},Modifier.weight(1f).padding(start=12.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                                val domain=Uri.parse(item.url).host.orEmpty().removePrefix("www.")
+                                Column(Modifier.weight(1f).padding(start=12.dp,top=7.dp,bottom=7.dp)){
+                                    Text(item.title.ifBlank{item.pageTitle.ifBlank{domain.ifBlank{"New tab"}}},maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                                    if(domain.isNotBlank())Text(domain,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                                }
                                 IconButton(onClick={browser.closeTab(browser.tabs.indexOf(item))}){Icon(Icons.Default.Close,"Close tab",Modifier.size(18.dp))}
                             }
                             if(!list)Box(Modifier.fillMaxWidth().aspectRatio(1.06f).background(colors.background),contentAlignment=Alignment.Center){
                                 val image=item.previewImage
-                                if(image!=null&&previews&&!privateMode)Image(image.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
-                                else if(privateMode)Icon(Icons.Default.Lock,null)else coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                                if(image!=null&&previews&&!privateMode)Image(image.asImageBitmap(),"Page preview",Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
+                                else if(privateMode)Icon(Icons.Default.Lock,"Private tab")
+                                else if(item.url.isBlank())coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                                else {
+                                    val uri=Uri.parse(item.url)
+                                    val site=uri.host.orEmpty().removePrefix("www.")
+                                    Column(Modifier.fillMaxWidth().padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                                        Surface(shape=CircleShape,color=colors.primaryContainer){
+                                            Text(site.take(1).uppercase().ifBlank{"V"},Modifier.padding(horizontal=15.dp,vertical=8.dp),style=MaterialTheme.typography.titleLarge)
+                                        }
+                                        Text(site,Modifier.padding(top=5.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                                        Text(uri.lastPathSegment.orEmpty().replace('-', ' '),maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
                         }
                     }
@@ -588,4 +621,29 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
             }
         }
     }
+}
+
+private fun takeTabPreview(view:GeckoView,tab:GeckoTab,browser:GeckoBrowser,done:()->Unit={}){
+    if(tab.privateMode || tab.url.isBlank() || view.session!==tab.session || !view.isAttachedToWindow || view.width<2){
+        done();return
+    }
+    val url=tab.url
+    val generation=tab.generation
+    val serial=++tab.snapshotSerial
+    runCatching{
+        view.capturePixels().accept({frame->
+            try{
+                if(frame!=null && tab in browser.tabs && tab.url==url && generation==tab.generation &&
+                    serial==tab.snapshotSerial && view.session===tab.session && frame.width>1){
+                    val h=minOf(frame.height,frame.width)
+                    val thumb=android.graphics.Bitmap.createBitmap(320,(320L*h/frame.width).toInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(thumb).drawBitmap(frame,android.graphics.Rect(0,0,frame.width,h),
+                        android.graphics.Rect(0,0,thumb.width,thumb.height),android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                    val first=thumb.getPixel(0,0)
+                    if((0 until thumb.height step 6).any{y->(0 until thumb.width step 6).any{x->thumb.getPixel(x,y)!=first}})tab.previewImage=thumb
+                }
+            }catch(_:RuntimeException){ /* Keep the last useful frame during surface replacement. */ }
+            finally{done()}
+        },{done()})
+    }.onFailure{done()}
 }

@@ -32,7 +32,7 @@ class AppSettings(context: Context) {
         set(v){prefs.edit().putString("gecko_dns",v).apply()}
     var restoreTabs:Boolean
         get()=flag("restore_tabs",true)
-        set(v){setFlag("restore_tabs",v);if(!v){save("tabs",emptyList());save("gecko_tabs",emptyList())}}
+        set(v){setFlag("restore_tabs",v);if(!v){save("tabs",emptyList());save("gecko_tabs",emptyList());save("gecko_labels",emptyList())}}
     var externalApps:Boolean
         get()=flag("external_apps",false)
         set(v)=setFlag("external_apps",v)

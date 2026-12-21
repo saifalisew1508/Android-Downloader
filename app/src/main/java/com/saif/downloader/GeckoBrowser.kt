@@ -38,6 +38,7 @@ internal object GeckoHost {
 }
 
 class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean){
+    val previewKey=java.util.UUID.randomUUID().toString()
     var url by mutableStateOf(initial)
     var title by mutableStateOf("")
     var back by mutableStateOf(false)
@@ -48,6 +49,8 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
     var previewImage by mutableStateOf<android.graphics.Bitmap?>(null)
     var waitingForBridge=false
     var generation=0
+    var captureVersion by mutableIntStateOf(0)
+    var snapshotSerial=0L
     var scrolled=0
     var hideToolbar by mutableStateOf(false)
     var favicon:String?=null
@@ -99,6 +102,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         applyDns(settings.geckoDns);applyCookies();applyPreferences()
         val urls=if(settings.restoreTabs)settings.values("gecko_tabs").filter{validatedUrl(it)!=null}.take(20)else emptyList()
         if(urls.isEmpty())newTab()else urls.forEach{newTab(it)}
+        if(settings.restoreTabs){
+            val labels=settings.values("gecko_labels")
+            tabs.forEachIndexed{i,t->labels.getOrNull(i)?.substringAfter('|',"")?.let{t.title=it}}
+        }
         selected=0
         if(settings.flag("private_start",false))newTab(privateMode=true)
         else if(urls.isNotEmpty()&&settings.flag("home_start",false))newTab()
@@ -150,10 +157,15 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     fun clearSites(){
         attachment?.discardBody();attachment=null
         runtime.storageController.clearData(StorageController.ClearFlags.SITE_DATA)
-        settings.save("gecko_tabs",emptyList());settings.save("history",emptyList());settings.save("searches",emptyList())
+        settings.save("gecko_tabs",emptyList());settings.save("gecko_labels",emptyList());settings.save("history",emptyList());settings.save("searches",emptyList())
         closedTabs.clear();tabs.forEach{it.session.close()};tabs.clear();newTab()
     }
-    fun persist(){if(!closed&&!initializing&&settings.restoreTabs)settings.save("gecko_tabs",tabs.filter{!it.privateMode}.sortedByDescending{it===tabs.getOrNull(selected)}.map{it.url})}
+    fun persist(){
+        if(closed || initializing || !settings.restoreTabs)return
+        val normal=tabs.filter{!it.privateMode}.sortedByDescending{it===tabs.getOrNull(selected)}
+        settings.save("gecko_tabs",normal.map{it.url})
+        settings.save("gecko_labels",normal.filter{validatedUrl(it.url)!=null}.mapIndexed{i,t->"$i|"+t.title.take(120)})
+    }
     private fun attachBridge(tab:GeckoTab,ext:WebExtension){
         tab.session.webExtensionController.setMessageDelegate(ext,object:WebExtension.MessageDelegate{
             override fun onMessage(nativeApp:String,message:Any,sender:WebExtension.MessageSender):GeckoResult<Any>?{
@@ -209,10 +221,16 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val tab=GeckoTab(session,url,privateMode)
         tab.deferredLoad=initializing && tabs.isNotEmpty() && url.isNotBlank()
         tab.waitingForBridge=!fromWindow&&!bridgeReady&&url.isNotBlank()
+        session.progressDelegate=object:GeckoSession.ProgressDelegate{
+            override fun onPageStop(session:GeckoSession,success:Boolean){
+                if(success && !privateMode)tab.captureVersion++
+            }
+        }
         session.scrollDelegate=object:GeckoSession.ScrollDelegate{
             override fun onScrollChanged(session:GeckoSession,scrollX:Int,scrollY:Int){
                 if(scrollY<30||scrollY<tab.scrolled-5)tab.hideToolbar=false
                 else if(scrollY>150&&scrollY>tab.scrolled+5)tab.hideToolbar=true
+                if(!privateMode && scrollY!=tab.scrolled)tab.captureVersion++
                 tab.scrolled=scrollY
             }
         }
@@ -250,7 +268,12 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 attachmentTab=tab
                 attachment=response
             }
-            override fun onTitleChange(session:GeckoSession,title:String?){tab.title=title.orEmpty()}
+            override fun onTitleChange(session:GeckoSession,title:String?){
+                if(!tab.deferredLoad && tab.title!=title.orEmpty()){
+                    tab.title=title.orEmpty()
+                    if(!privateMode){tab.captureVersion++;persist()}
+                }
+            }
         }
         tabs.add(tab);selected=tabs.lastIndex
         extension?.let{attachBridge(tab,it)}
