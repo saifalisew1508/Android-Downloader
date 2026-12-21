@@ -36,6 +36,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private val browserRequest=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()){
+        val roles=getSystemService(android.app.role.RoleManager::class.java)
+        if(roles.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))Toast.makeText(this,"Velox is your default browser",0).show()
+        else Toast.makeText(this,"Default browser unchanged. You can also choose Velox in Default apps.",1).show()
+    }
+    internal fun chooseBrowser(){
+        val roles=getSystemService(android.app.role.RoleManager::class.java)
+        val role=android.app.role.RoleManager.ROLE_BROWSER
+        if(!roles.isRoleAvailable(role)||roles.isRoleHeld(role))openDefaults(this)
+        else runCatching{browserRequest.launch(roles.createRequestRoleIntent(role))}.onFailure{openDefaults(this)}
+    }
+    private fun offerManager(url:String):Boolean{
+        if(validatedUrl(url)==null||!AppSettings(this).flag("externalManager",false))return false
+        val view=Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url))
+        val chooser=Intent.createChooser(view,"Choose a download app").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,arrayOf(componentName,android.content.ComponentName(this,MainActivity::class.java)))
+        return runCatching{startActivity(chooser);true}.getOrDefault(false)
+    }
     private val transfersFlow=MutableStateFlow<List<Transfer>>(emptyList())
     private val requests=Channel<Unit>(Channel.CONFLATED)
 
@@ -59,7 +76,10 @@ class MainActivity : ComponentActivity() {
                 if(externalPage.isNotBlank()){
                     page="Browser";geckoEnabled=true
                     val b=gecko.value
-                    if(b.tabs.size<20)b.newTab(externalPage)else android.widget.Toast.makeText(this@MainActivity,"Close a tab before opening another link",1).show()
+                    if(b.tabs.size<20){
+                        b.newTab(externalPage,privateMode=b.current.privateMode)
+                        if(socialPage(externalPage))Toast.makeText(this@MainActivity,"Play the post, then tap the download arrow to see available media",1).show()
+                    }else android.widget.Toast.makeText(this@MainActivity,"Close a tab before opening another link",1).show()
                     externalPage=""
                 }
             }
@@ -72,6 +92,7 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(Unit){onDispose{if(gecko.isInitialized())gecko.value.close()}}
             val appScope=rememberCoroutineScope()
             fun queue(link:String,title:String?=null,request:MediaRequestContext=MediaRequestContext(),direct:MediaLinkResult?=null){
+                if(title==null&&direct?.playerFile!=true&&mediaSuffix(link)!="m3u8"&&offerManager(link))return
                 appScope.launch {
                     try {withContext(Dispatchers.IO){if(direct?.playerFile==true)engine.enqueuePlayer(direct)else if(title!=null)engine.enqueueStream(link,title,request)else engine.enqueue(link,direct?.request?:request,direct?.title,direct?.mime)}; requests.trySend(Unit);page="Downloads"}
                     catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,e.message?:"Download could not start",Toast.LENGTH_LONG).show()}
@@ -115,7 +136,7 @@ class MainActivity : ComponentActivity() {
                         if(settings.autoConvert(format)&&entry.mime!="video/mp4"){
                             val uri=engine.localUri(entry.id)?:continue
                             Toast.makeText(this@MainActivity,"Converting to MP4…",Toast.LENGTH_SHORT).show()
-                            try{autoExportMp4(this@MainActivity,uri);Toast.makeText(this@MainActivity,"Converted MP4 saved in Downloads",Toast.LENGTH_LONG).show()}
+                            try{autoExportMp4(this@MainActivity,uri);Toast.makeText(this@MainActivity,"Converted MP4 saved",Toast.LENGTH_LONG).show()}
                             catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;Toast.makeText(this@MainActivity,"MP4 conversion failed; original kept",Toast.LENGTH_LONG).show()}
                         }
                     }
@@ -123,7 +144,11 @@ class MainActivity : ComponentActivity() {
             }
             val dark = when(theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
             LaunchedEffect(incoming) {
-                if (incoming.isNotBlank()) { pendingDownload = incoming; incoming = ""; page = "Downloads" }
+                if(incoming.isNotBlank()){
+                    if(socialPage(incoming))externalPage=incoming
+                    else {pendingDownload=incoming;page="Downloads"}
+                    incoming=""
+                }
             }
             SideEffect {
                 androidx.core.view.WindowCompat.getInsetsController(window,window.decorView).apply {
@@ -182,8 +207,9 @@ class MainActivity : ComponentActivity() {
         }
         if(intent?.action==Intent.ACTION_SEARCH){widgetSearch=true;intent.action=null}
         if (intent?.action == Intent.ACTION_SEND) {
+            intent.action=null
             val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-            incoming = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(text)?.value ?: text
+            incoming = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(text)?.value?.trimEnd('.',',',')') ?: text
         }
     }
 
@@ -209,6 +235,10 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(shared) { if (shared.isNotBlank()) { url = shared;showNew=true; consumed() } }
         fun download(value: String, clear: Boolean = false, streamTitle:String?=null) {
             if (submitting) return
+            if(socialPage(value.trim())){
+                externalPage=value.trim();url="";showNew=false;return
+            }
+            if(streamTitle==null&&mediaSuffix(value)!="m3u8"&&offerManager(value))return
             submitting = true
             scope.launch {
                 try {
@@ -222,8 +252,13 @@ class MainActivity : ComponentActivity() {
                 } finally { submitting = false }
             }
         }
+        var removed by remember{mutableIntStateOf(0)}
+        val hidden=remember(removed,transfers){transfers.filter{settings.flag("hidden_"+it.id,false)}.map{it.id}.toSet()}
+        fun forget(entry:Transfer){
+            settings.setFlag("hidden_"+entry.id,true);removed++;deleting=null
+        }
         val filtered = transfers.filter { entry ->
-            (!filesOnly || entry.complete) && (filesOnly||settings.downloadHistory||entry.active||entry.failed) && (when (statusFilter) {
+            (!filesOnly || entry.complete) && (filesOnly||entry.id !in hidden&&(settings.downloadHistory||entry.active||entry.failed)) && (when (statusFilter) {
                 "Active" -> entry.active
                 "Completed" -> entry.complete
                 "Failed" -> entry.failed
@@ -241,12 +276,12 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("New download", style = MaterialTheme.typography.headlineSmall)
                         OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true,
-                            label = { Text("File or media URL") },
+                            label = { Text("File, media or social post URL") },
                             modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { url = clipboard.getText()?.text.orEmpty() }) { Text("Paste link") }
                             Button(onClick = { download(url, true) }, enabled = !submitting && url.isNotBlank(),
-                                modifier = Modifier.weight(1f)) { Text("Download") }
+                                modifier = Modifier.weight(1f)) { Text(if(socialPage(url.trim()))"Find media" else "Download") }
                         }
                     }
                 }
@@ -320,7 +355,10 @@ class MainActivity : ComponentActivity() {
                                         }
                                         if(entry.failed&&entry.url.isBlank())Text("Open the video page to try again",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                                         if (entry.failed&&entry.url.isNotBlank()) TextButton(enabled = !submitting, onClick = { download(entry.url,streamTitle=if(entry.stream)entry.name else null) }) { Text("Retry") }
-                                        TextButton(onClick = { deleting = entry }) { Text(if (entry.active) "Cancel" else "Delete") }
+                                        TextButton(onClick = {
+                                            if(!filesOnly&&entry.complete&&settings.choice("removal","Ask each time")=="Remove from history")forget(entry)
+                                            else deleting=entry
+                                        }) { Text(if(entry.active)"Cancel" else if(!filesOnly&&entry.complete)"Remove" else "Delete") }
                                     }
                                 }
                             }
@@ -333,7 +371,12 @@ class MainActivity : ComponentActivity() {
         deleting?.let { entry ->
             AlertDialog(onDismissRequest = { deleting = null },
                 title = { Text(if (entry.active) "Cancel download?" else "Delete download?") },
-                text = { Text("This removes the download and any associated downloaded file.") },
+                text = { Column{
+                    Text("Delete removes the file from your device.")
+                    if(entry.complete&&!filesOnly&&settings.choice("removal","Ask each time")=="Ask each time"){
+                        TextButton(onClick={forget(entry)}){Text("Remove from history only")}
+                    }
+                } },
                 confirmButton = { TextButton(onClick = {
                     deleting = null
                     scope.launch {
@@ -343,7 +386,7 @@ class MainActivity : ComponentActivity() {
                             snack.showSnackbar("Could not remove download")
                         }
                     }
-                }) { Text("Remove") } },
+                }) { Text(if(entry.active)"Cancel download" else "Delete file") } },
                 dismissButton = { TextButton(onClick = { deleting = null }) { Text("Keep") } })
         }
     }

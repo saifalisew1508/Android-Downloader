@@ -24,6 +24,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 
+internal fun socialPage(url:String):Boolean{
+    val host=validatedUrl(url)?.let{Uri.parse(it).host?.lowercase()}?:return false
+    return listOf("instagram.com","facebook.com","fb.watch","fb.com","tiktok.com","x.com","twitter.com","reddit.com","redd.it").any{
+        host==it||host.endsWith("."+it)
+    }&&!isVideoRequest(url)&&mediaSuffix(url) !in listOf("png","jpg","webp","jpeg")
+}
+
 private const val MEDIA_EXTENSION="media-bridge@android-downloader.local"
 internal object GeckoHost {
     private var runtime:GeckoRuntime?=null
@@ -124,7 +131,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     val item=array.optJSONObject(i)?:continue
                     val link=validatedUrl(item.optString("url"))?:continue
                     if(AdBlock.blocked(link,AdBlock.host(tab.url),settings))continue
-                    val type=if(item.optString("type")=="HLS"||mediaSuffix(link)=="m3u8")"HLS" else if(mediaSuffix(link)=="mpd")"DASH" else "Video"
+                    val type=if(item.optString("type")=="Image")"Image" else if(item.optString("type")=="HLS"||mediaSuffix(link)=="m3u8")"HLS" else if(mediaSuffix(link)=="mpd")"DASH" else "Video"
                     val height=normalizedHeight(item.optInt("height").takeIf{it>0})
                     val width=item.optInt("width").takeIf{it>0}
                     val secs=item.optDouble("duration").takeIf{it.isFinite()&&it>0}
@@ -175,7 +182,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 val next=url?.takeUnless{it=="about:blank"}.orEmpty()
                 if(tab.url!=next){tab.pageTitle="";tab.pagePoster=null;tab.title="";tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
                 tab.url=next
-                if(!privateMode&&settings.historyEnabled&&validatedUrl(next)!=null&&(settings.searchHistory||searchEngines.values.none{next.startsWith(it)}))settings.save("history",listOf(next)+settings.values("history"))
+                if(!privateMode&&settings.historyEnabled&&validatedUrl(next)!=null&&(settings.searchHistory||settings.providers().values.none{next.startsWith(it.substringBefore("%s"))}))settings.save("history",listOf(next)+settings.values("history"))
                 persist()
             }
             override fun onCanGoBack(session:GeckoSession,canGoBack:Boolean){tab.back=canGoBack}
@@ -201,10 +208,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         persist()
         return session
     }
-    fun navigate(value:String,engine:String=settings.values("engine").firstOrNull()?:"Google"){
+    fun navigate(value:String,engine:String=settings.defaultEngine(current.privateMode)){
         val input=value.trim();if(input.isEmpty())return
-        val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: (searchEngines[engine]?:searchEngines.getValue("Google"))+Uri.encode(input)
-        if(!current.privateMode&&settings.searchHistory&&searchEngines.values.any{target.startsWith(it)})settings.save("searches",listOf(input)+settings.values("searches"))
+        val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: settings.searchUrl(engine,input)
+        if(!current.privateMode&&settings.searchHistory&&settings.providers().values.any{target.startsWith(it.substringBefore("%s"))})settings.save("searches",listOf(input)+settings.values("searches"))
         current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.pageTitle="";current.pagePoster=null;current.title="";current.url=target;current.session.loadUri(target);persist()
     }
     fun home(){current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
@@ -289,6 +296,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         dialog=""
         when(action){
             "Settings"->onSettings()
+            "Search settings"->{browser.startSection="Search";onSettings()}
             "Tab settings"->{browser.startSection="Tabs";onSettings()}
             "Customize homepage"->{browser.startSection="Homepage";onSettings()}
             "Protection settings"->{browser.startSection="Enhanced Tracking Protection";onSettings()}
@@ -325,6 +333,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
                     TextButton(onClick={dialog="";results=emptyList();browser.reload()}){Text("Refresh page")}
                 }else Text("No downloadable source verified.",style=MaterialTheme.typography.bodySmall)
             }
+            if(socialPage(tab.url)&&results.isEmpty()&&!busy)Text("Play the post or open its photo. Available files appear here automatically.")
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 items(results){item->

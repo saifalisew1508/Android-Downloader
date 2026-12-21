@@ -168,9 +168,9 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
         val s=input.trim()
         if(s.isEmpty()) return
         val target=validatedUrl(s) ?: (if(!s.contains(' ') && s.contains('.')) validatedUrl("https://"+s) else null)
-            ?: "https://www.google.com/search?q="+Uri.encode(s)
+            ?: settings.searchUrl(settings.defaultEngine(),s)
         val view=getView()
-        if(target.startsWith("https://www.google.com/search?q=")&&settings.searchHistory)settings.save("searches",listOf(s)+settings.values("searches"))
+        if(settings.providers().values.any{target.startsWith(it.substringBefore("%s"))}&&settings.searchHistory)settings.save("searches",listOf(s)+settings.values("searches"))
         tabs=tabs.map {if(it.id==current) it.copy(url=target) else it}
         persistTabs()
         view.loadUrl(target)

@@ -36,22 +36,19 @@ class DownloadEngine(private val context: Context) {
     private val manager = context.getSystemService(DownloadManager::class.java)
     private val streams=StreamStore(context)
     companion object { private val admission=Any() }
-    private fun checkCapacity(){check(list().count{it.active&&!it.pausedStream}<AppSettings(context).maxDownloads){"Download limit reached. Wait for a transfer to finish."}}
     fun enqueuePlayer(item:MediaLinkResult):Long=synchronized(admission){
         require(item.playerFile&&item.playback&&!item.isProtected&&!item.live&&validatedUrl(item.url)!=null)
         check(PlayerFiles.pending.values.none{it==item.url}){"Already downloading this video"}
-        checkCapacity()
         streams.enqueuePlayer(item).also{AppSettings(context).markQueued(it)}
     }
     fun pauseStream(id:Long)=streams.pause(id)
-    fun resumeStream(id:Long)=synchronized(admission){checkCapacity();streams.resume(id)}
-    fun enqueueStream(url:String,title:String,request:MediaRequestContext=MediaRequestContext()):Long=synchronized(admission){checkCapacity();streams.enqueue(url,title,request).also{AppSettings(context).markQueued(it)}}
+    fun resumeStream(id:Long)=synchronized(admission){streams.resume(id)}
+    fun enqueueStream(url:String,title:String,request:MediaRequestContext=MediaRequestContext()):Long=synchronized(admission){streams.enqueue(url,title,request).also{AppSettings(context).markQueued(it)}}
 
     fun enqueue(input: String,contextHeaders:MediaRequestContext=MediaRequestContext(),title:String?=null,mime:String?=null): Long = synchronized(admission) {
         val url = validatedUrl(input) ?: throw IllegalArgumentException("Enter a valid HTTP or HTTPS link")
         if(mediaSuffix(url)=="m3u8")return@synchronized enqueueStream(url,title?:"Video",contextHeaders)
         require(mediaSuffix(url)!="mpd"){"DASH stream download is not supported yet"}
-        checkCapacity()
         val originalName = safeFileName(URLUtil.guessFileName(url, null, mime))
         val suffix = java.util.UUID.randomUUID().toString().take(8)
         val dot = originalName.lastIndexOf('.')
@@ -63,10 +60,13 @@ class DownloadEngine(private val context: Context) {
             .setAllowedOverMetered(!AppSettings(context).wifiOnly)
             .setAllowedOverRoaming(false)
         val kind=kindOf(originalName,mime).label
-        val location=AppSettings(context).location(kind)
+        val location=AppSettings(context).destination()
         val directory=when(kind){"Video"->Environment.DIRECTORY_MOVIES;"Image"->Environment.DIRECTORY_PICTURES;"Audio"->Environment.DIRECTORY_MUSIC;else->Environment.DIRECTORY_DOWNLOADS}
+        if(location.startsWith("content:")){
+            return@synchronized streams.enqueueFile(url,filename,mime,location,contextHeaders).also{AppSettings(context).markQueued(it)}
+        }
         when(location){
-            "In-app"->request.setDestinationInExternalFilesDir(context,directory,filename)
+            "In-app"->request.setDestinationInExternalFilesDir(context,Environment.DIRECTORY_DOWNLOADS,filename)
             "Media library"->request.setDestinationInExternalPublicDir(directory,filename)
             else->request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,"Velox/"+filename)
         }

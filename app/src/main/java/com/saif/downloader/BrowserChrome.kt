@@ -45,7 +45,12 @@ internal val searchEngines=linkedMapOf(
     "Bing" to "https://www.bing.com/search?q=",
     "DuckDuckGo" to "https://duckduckgo.com/?q=",
     "Perplexity" to "https://www.perplexity.ai/search?q=",
-    "Wikipedia (en)" to "https://en.wikipedia.org/wiki/Special:Search?search="
+    "Wikipedia (en)" to "https://en.wikipedia.org/wiki/Special:Search?search=",
+    "Brave" to "https://search.brave.com/search?q=",
+    "Ecosia" to "https://www.ecosia.org/search?q=",
+    "Startpage" to "https://www.startpage.com/sp/search?query=",
+    "Yahoo" to "https://search.yahoo.com/search?p=",
+    "Qwant" to "https://www.qwant.com/?q="
 )
 
 @Composable
@@ -57,7 +62,8 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     val context=LocalContext.current
     val focus=LocalFocusManager.current
     var address by remember(tab,tab.url){mutableStateOf(tab.url)}
-    var engine by remember(tab){mutableStateOf(settings.values("engine").firstOrNull()?:"Google")}
+    val searchEngines=settings.providers()
+    var engine by remember(tab){mutableStateOf(settings.defaultEngine(tab.privateMode))}
     var expanded by remember{mutableStateOf(false)}
     var view by remember{mutableStateOf<GeckoView?>(null)}
     val homeLayer=rememberGraphicsLayer()
@@ -67,7 +73,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     fun go(value:String){
         focus.clearFocus()
         browser.navigate(value,engine)
-        engine=settings.values("engine").firstOrNull()?:"Google"
+        engine=settings.defaultEngine(tab.privateMode)
     }
     val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
         result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let{go(it)}
@@ -131,13 +137,13 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Box{
                         IconButton(onClick={expanded=true},modifier=Modifier.semantics{contentDescription="Search options"}){
-                            if(home)Row(verticalAlignment=Alignment.CenterVertically){ProviderIcon(engine);Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(14.dp))}
+                            if(home)Row(verticalAlignment=Alignment.CenterVertically){ProviderIcon(engine,searchEngines[engine]);Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(14.dp))}
                             else Icon(Icons.Default.Search,null)
                         }
                         DropdownMenu(expanded,{expanded=false}){
                             Text("This time search in",Modifier.padding(16.dp))
-                            (searchEngines.keys.filter{it==settings.choice("engine","Google")||settings.flag("show_"+it,true)}+listOf("Bookmarks","Tabs","History","Search settings")).forEach{name->
-                                DropdownMenuItem(leadingIcon={if(name in searchEngines)ProviderIcon(name)else Icon(when(name){"Bookmarks"->Icons.Default.Star;"History"->Icons.Default.DateRange;"Tabs"->Icons.Default.List;else->Icons.Default.Settings},null)},text={Text(name)},onClick={
+                            (searchEngines.keys.filter{it==settings.defaultEngine(tab.privateMode)||settings.flag("show_"+it,true)}+listOf("Bookmarks","Tabs","History","Search settings")).forEach{name->
+                                DropdownMenuItem(leadingIcon={if(name in searchEngines)ProviderIcon(name,searchEngines[name])else Icon(when(name){"Bookmarks"->Icons.Default.Star;"History"->Icons.Default.DateRange;"Tabs"->Icons.Default.List;else->Icons.Default.Settings},null)},text={Text(name)},onClick={
                                     expanded=false
                                     if(name in searchEngines){engine=name;address="";requester.requestFocus();keyboard?.show()}else open(name)
                                 })
@@ -283,9 +289,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         }
         CompositionLocalProvider(LocalBackdrop provides backdrop){BrowserMenu(browser,settings,open)}
     }
-    if(dialog=="Search settings")AlertDialog(onDismissRequest={open("")},title={Text("Default search engine")},text={
-        Column{searchEngines.keys.forEach{name->TextButton(onClick={settings.save("engine",listOf(name));engine=name;open("")}){Text(name)}}}
-    },confirmButton={TextButton(onClick={open("")}){Text("Cancel")}})
+
 }
 
 @Composable
@@ -322,7 +326,10 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable{if(url.isEmpty())open("Add shortcut")else browser.navigate(url)}.padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
                             Box(Modifier.size(62.dp).glassMotion().lens(31,MaterialTheme.colorScheme.surface,.94f),contentAlignment=Alignment.Center){
                                 if(url.isBlank())Icon(Icons.Default.Add,null,tint=MaterialTheme.colorScheme.onSurface)
-                                else if(label=="Google")ProviderIcon("Google") else Box(Modifier.size(36.dp).background(listOf(Color(0xff386ed2),Color(0xff008638),Color(0xff5826a3),Color(0xff01786d))[url.hashCode().and(3)],RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){Text(label.take(1),color=Color.White,style=MaterialTheme.typography.titleLarge)}
+                                else if(label=="Google")ProviderIcon("Google")
+                                else if(privateMode)Icon(Icons.Default.Star,null)
+                                else coil.compose.SubcomposeAsyncImage(model="https://"+Uri.parse(url).host+"/favicon.ico",contentDescription=null,modifier=Modifier.size(34.dp),
+                                    error={Icon(Icons.Default.Star,null)},loading={Icon(Icons.Default.Star,null)})
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(label,color=ink,style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -471,7 +478,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
     }
     ModalBottomSheet(onDismissRequest={open("")},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=if(LocalBackdrop.current!=null)colors.background.copy(alpha=.78f)else colors.background){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=10.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            if(!site&&!context.getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))Row(Modifier.fillMaxWidth().glassMotion().lens(24).clickable{defaultBrowser(context)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+            if(!site&&!context.getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))Row(Modifier.fillMaxWidth().glassMotion().lens(24).clickable{open("");defaultBrowser(context)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){
                     Text("Make Velox your default",style=MaterialTheme.typography.titleMedium)
                     Text("Open links in Velox",style=MaterialTheme.typography.bodySmall)

@@ -44,7 +44,7 @@ class StreamStore(private val context: Context) {
             val id=key.toLongOrNull()?:return@mapNotNull null
             val j=get(id)?:return@mapNotNull null
             Transfer(id,j.optString("title"),j.optString("url"),j.optString("mime","video/mp2t"),j.optInt("status",DownloadManager.STATUS_PENDING),
-                0,j.optLong("bytes"),j.optLong("total",-1),!j.optBoolean("player"),j.optString("detail").takeIf{it.isNotBlank()})
+                0,j.optLong("bytes"),j.optLong("total",-1),!j.optBoolean("player")&&!j.optBoolean("file"),j.optString("detail").takeIf{it.isNotBlank()})
         }
     }
     fun enqueue(url:String,title:String,headers:MediaRequestContext=MediaRequestContext()):Long {
@@ -52,7 +52,16 @@ class StreamStore(private val context: Context) {
         val id=synchronized(lock){var id=-System.currentTimeMillis();while(get(id)!=null)id--;id}
         val request=work(id)
         put(id,JSONObject().put("url",url).put("title",safeFileName(title.ifBlank{"Video"}))
-            .put("location",AppSettings(context).location("Video")).put("referer",headers.referer).put("userAgent",headers.userAgent).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
+            .put("location",AppSettings(context).destination()).put("referer",headers.referer).put("userAgent",headers.userAgent).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
+        WorkManager.getInstance(context).enqueue(request)
+        return id
+    }
+    fun enqueueFile(url:String,name:String,mime:String?,location:String,headers:MediaRequestContext):Long{
+        val id=synchronized(lock){var key=-System.currentTimeMillis();while(get(key)!=null)key--;key}
+        val request=work(id)
+        put(id,JSONObject().put("file",true).put("url",url).put("title",name).put("mime",mime?:"application/octet-stream")
+            .put("location",location).put("referer",headers.referer).put("userAgent",headers.userAgent)
+            .put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
         WorkManager.getInstance(context).enqueue(request)
         return id
     }
@@ -62,7 +71,7 @@ class StreamStore(private val context: Context) {
         val title=safeFileName(item.title.substringBefore('?').ifBlank{"Video"}).take(42)+(item.height?.let{" "+it+"p"}?:"")
         PlayerFiles.pending[id]=item.url
         put(id,JSONObject().put("player",true).put("title",title).put("mime","video/mp4")
-            .put("location",AppSettings(context).location("Video")).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
+            .put("location",AppSettings(context).destination()).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
         WorkManager.getInstance(context).enqueue(request)
         return id
     }
@@ -184,7 +193,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         val manager=applicationContext.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("stream_downloads","Video downloads",NotificationManager.IMPORTANCE_LOW))
         val note=NotificationCompat.Builder(applicationContext,"stream_downloads").setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(title).setContentText("Downloading video").setOngoing(true).setProgress(0,0,true).build()
+            .setContentTitle(title).setContentText("Downloading").setOngoing(true).setProgress(0,0,true).build()
         return if(Build.VERSION.SDK_INT>=29)ForegroundInfo(id.hashCode(),note,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)else ForegroundInfo(id.hashCode(),note)
     }
     override suspend fun doWork():Result=withContext(Dispatchers.IO) {
@@ -196,6 +205,34 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         val folder=File(applicationContext.cacheDir,"stream-"+workerParamsId)
         try {
             setForeground(foreground(record.optString("title")))
+            if(record.optBoolean("file")){
+                output?.let{runCatching{resolver.delete(it,null,null)}}
+                val c=connection(record.getString("url"))
+                try{
+                    val mime=c.contentType?.substringBefore(';')?:record.getString("mime")
+                    val dest=createOutput(applicationContext,record.getString("location"),record.getString("title"),mime)
+                    output=dest
+                    store.update(id){it.put("output",dest.toString()).put("status",DownloadManager.STATUS_RUNNING).put("mime",mime).put("total",c.contentLengthLong)}
+                    var bytes=0L
+                    var last=0L
+                    c.inputStream.use{input->checkNotNull(resolver.openOutputStream(dest,"wt")).use{out->
+                        val buf=ByteArray(65536)
+                        while(true){
+                            coroutineContext.ensureActive()
+                            val n=input.read(buf)
+                            if(n<0)break
+                            out.write(buf,0,n);bytes+=n
+                            val now=android.os.SystemClock.elapsedRealtime()
+                            if(now-last>800){last=now;store.update(id){it.put("bytes",bytes)}}
+                        }
+                    }}
+                    check(c.contentLengthLong<0||c.contentLengthLong==bytes){"Incomplete download"}
+                    coroutineContext.ensureActive()
+                    finishOutput(applicationContext,dest)
+                    store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",bytes).put("total",bytes)}
+                    return@withContext Result.success()
+                }finally{c.disconnect()}
+            }
             if(record.optBoolean("player")){
                 output?.let{runCatching{resolver.delete(it,null,null)}}
                 output=null
@@ -227,18 +264,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             check(folder.mkdirs()){"Cannot create segment cache"}
             val filename=record.optString("title")+"-"+(-id).toString().takeLast(6)+extension
             val location=record.optString("location","External storage")
-            val dest=output ?: if(location=="In-app"){
-                val folder=applicationContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES)?:error("App storage unavailable")
-                androidx.core.content.FileProvider.getUriForFile(applicationContext,applicationContext.packageName+".files",java.io.File(folder,filename))
-            }else{
-                val media=location=="Media library"
-                resolver.insert(if(media)MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
-                    put(MediaStore.MediaColumns.DISPLAY_NAME,filename)
-                    put(MediaStore.MediaColumns.MIME_TYPE,mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH,if(media)Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS+"/Velox")
-                    put(MediaStore.MediaColumns.IS_PENDING,1)
-                })?:error("Cannot create download file")
-            }
+            val dest=output?:createOutput(applicationContext,location,filename,mime)
             output=dest
             var bytes=if(index==0)0L else size
             store.update(id){it.put("output",dest.toString()).put("mime",mime).put("identity",identity).put("bytes",bytes).put("next",index)}
@@ -267,7 +293,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             }
             coroutineContext.ensureActive()
             require(bytes>0){"Empty stream"}
-            if(location!="In-app")resolver.update(dest,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)
+            finishOutput(applicationContext,dest)
             store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",bytes).put("total",bytes).put("detail","")}
             Result.success()
         }catch(e:Exception){

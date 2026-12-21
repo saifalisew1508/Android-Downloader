@@ -34,12 +34,7 @@ import kotlin.coroutines.coroutineContext
 private suspend fun publishMp4(context:Context,file:File):Uri=withContext(Dispatchers.IO){
     require(file.isFile&&file.length()>0){"Conversion produced no file"}
     val resolver=context.contentResolver
-    val output=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
-        put(MediaStore.MediaColumns.DISPLAY_NAME,"converted-"+System.currentTimeMillis()+".mp4")
-        put(MediaStore.MediaColumns.MIME_TYPE,"video/mp4")
-        put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Velox")
-        put(MediaStore.MediaColumns.IS_PENDING,1)
-    })?:error("Could not create output file")
+    val output=createOutput(context,AppSettings(context).destination(),"converted-"+System.currentTimeMillis()+".mp4","video/mp4")
     try{
         resolver.openOutputStream(output)?.use{out->
             file.inputStream().use{input->
@@ -47,7 +42,7 @@ private suspend fun publishMp4(context:Context,file:File):Uri=withContext(Dispat
                 while(true){coroutineContext.ensureActive();val n=input.read(buffer);if(n<0)break;out.write(buffer,0,n)}
             }
         }?:error("Could not write output file")
-        resolver.update(output,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)
+        finishOutput(context,output)
         output
     }catch(e:Exception){resolver.delete(output,null,null);throw e}
 }
@@ -85,7 +80,7 @@ fun Mp4Converter(initial:Uri?,onDismiss:()->Unit){
                     try{
                         if(remuxLocal(context,uri,file)){
                             output=publishMp4(context,file)
-                            status="Saved in Downloads / Velox"
+                            status="Saved in "+AppSettings(context).destinationLabel()
                         }else{
                             fast=false
                             status="Track copy unavailable. Tap Convert to use H.264 / AAC."
@@ -99,7 +94,7 @@ fun Mp4Converter(initial:Uri?,onDismiss:()->Unit){
                 override fun onCompleted(composition:Composition,exportResult:ExportResult){
                     transformer=null;publishing=true;status="Saving converted video…"
                     scope.launch{
-                        try{output=publishMp4(context,file);status="Saved in Downloads / Velox"}
+                        try{output=publishMp4(context,file);status="Saved in "+AppSettings(context).destinationLabel()}
                         catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;status=e.message?:"Could not save MP4"}
                         finally{clean()}
                     }

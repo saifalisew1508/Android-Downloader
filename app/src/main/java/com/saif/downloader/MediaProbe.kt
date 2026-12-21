@@ -52,7 +52,7 @@ object MediaProbe {
         if(prefix.startsWith("#EXTM3U"))return "application/vnd.apple.mpegurl"
         if(prefix.startsWith("<MPD")||prefix.startsWith("<?xml")&&prefix.contains("<MPD"))return "application/dash+xml"
         if(prefix.startsWith("<html",true)||prefix.startsWith("<!doctype",true))return "text/html"
-        if(count>=12&&String(bytes,4,4,Charsets.US_ASCII)=="ftyp")return "video/mp4"
+        if(count>=12&&String(bytes,4,4,Charsets.US_ASCII)=="ftyp")return if(String(bytes,8,4,Charsets.US_ASCII) in listOf("avif","avis"))"image/avif" else "video/mp4"
         if(count>=4&&bytes[0]==0x1a.toByte()&&bytes[1]==0x45.toByte()&&bytes[2]==0xdf.toByte()&&bytes[3]==0xa3.toByte())return "video/webm"
         if(count>=12&&String(bytes,0,4,Charsets.US_ASCII)=="RIFF"){
             val tag=String(bytes,8,4,Charsets.US_ASCII)
@@ -68,6 +68,7 @@ object MediaProbe {
         return when {
             t.contains("mpegurl")->"HLS"
             t=="application/dash+xml"->"DASH"
+            t in listOf("image/jpeg","image/png","image/webp","image/avif","image/gif")->"Image"
             t.startsWith("video/")->"Video"
             t.startsWith("audio/")->"Audio"
             else->null
@@ -112,7 +113,7 @@ object MediaProbe {
                 }
                 result=item.copy(kind=kind,mime=mime,bytes=size,
                     duration=item.duration?:mp4?.duration,width=item.width?:mp4?.width,height=item.height?:mp4?.height,
-                    verified=kind in listOf("Video","Audio"),finalUrl=c.url.toString(),failure=null)
+                    verified=kind in listOf("Video","Audio")||(kind=="Image"&&item.kind=="Image"),finalUrl=c.url.toString(),failure=null)
             }finally{c.disconnect()}
             if(result.kind in listOf("HLS","DASH")){
                 val raw=document?.let{it to (result.finalUrl?:result.url)}?:manifest(result.finalUrl?:result.url,item.request)

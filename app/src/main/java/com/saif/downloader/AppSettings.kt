@@ -51,11 +51,14 @@ class AppSettings(context: Context) {
     var completionVibration:Boolean
         get()=flag("completion_vibration",false)
         set(v)=setFlag("completion_vibration",v)
-    var maxDownloads:Int
-        get()=prefs.getInt("max_downloads",3).coerceIn(1,10)
-        set(v){prefs.edit().putInt("max_downloads",v.coerceIn(1,10)).apply()}
-    fun location(kind:String)=prefs.getString("location_"+kind,"External storage")?:"External storage"
-    fun setLocation(kind:String,value:String){prefs.edit().putString("location_"+kind,value).apply()}
+    fun destination()=prefs.getString("destination",null)?:prefs.getString("location_Video",null)?:"External storage"
+    fun setDestination(value:String){prefs.edit().putString("destination",value).apply()}
+    fun destinationLabel()=when(val value=destination()){
+        "External storage"->"Downloads/Velox"
+        "Media library"->"Media library · Movies, Pictures or Music"
+        "In-app"->"In-app · Removed on uninstall"
+        else->android.net.Uri.parse(value).lastPathSegment?:value
+    }
     fun autoConvert(format:String)=flag("convert_"+format,false)
     fun setAutoConvert(format:String,value:Boolean)=setFlag("convert_"+format,value)
     fun markQueued(id:Long){setFlag("queued_"+id,true)}
@@ -94,10 +97,8 @@ class AppSettings(context: Context) {
 
 @Composable
 fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(String)->Unit, onClearSites:()->Unit={}, onRestoreTabs:()->Unit={}, onBrowserEngine:(Boolean)->Unit={}, onClearCookies:()->Unit={}, onCookieChange:()->Unit={}) {
-    var locationDialog by remember { mutableStateOf<String?>(null) }
-    var maxDialog by remember { mutableStateOf(false) }
-    var locationVersion by remember { mutableIntStateOf(0) }
-    var max by remember { mutableIntStateOf(settings.maxDownloads) }
+    var locationDialog by remember {mutableStateOf(false)}
+    var destination by remember {mutableStateOf(settings.destinationLabel())}
     var wifi by remember { mutableStateOf(settings.wifiOnly) }
     var history by remember { mutableStateOf(settings.historyEnabled) }
     var cookies by remember { mutableStateOf(settings.cookies) }
@@ -107,6 +108,14 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
     var domain by remember{mutableStateOf("")}
     var custom by remember{mutableStateOf(settings.values("ad_custom"))}
     var notice by remember { mutableStateOf("") }
+    val picker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()){uri->
+        if(uri!=null)runCatching{
+            context.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            settings.setDestination(uri.toString())
+            destination=settings.destinationLabel()
+            locationDialog=false
+        }.onFailure{android.widget.Toast.makeText(context,"Cannot use this folder. Choose another folder.",1).show()}
+    }
     val scope=rememberCoroutineScope()
     val clipboard=LocalClipboardManager.current
     var dns by remember { mutableStateOf(settings.dnsHostname) }
@@ -159,9 +168,12 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                     Text("Refraction · "+optics.refraction.toInt()+"%")
                     Slider(value=optics.refraction,onValueChange={optics.refraction=it.toInt().toFloat()},valueRange=0f..100f,
                         enabled=api>=33,onValueChangeFinished={settings.choose("glassBend",optics.refraction.toInt().toString())})
+                    Text("Edge depth · "+optics.depth.toInt()+"%")
+                    Slider(value=optics.depth,onValueChange={optics.depth=it.toInt().toFloat()},valueRange=0f..100f,
+                        onValueChangeFinished={settings.choose("glassDepth",optics.depth.toInt().toString())})
                     if(api<33)Text("Blur requires Android 12. Refraction requires Android 13.",style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={
-                        optics.blur=6f;optics.refraction=65f
+                        optics.blur=6f;optics.refraction=65f;optics.depth=50f;settings.choose("glassDepth","50")
                         settings.choose("glassBlur","6");settings.choose("glassBend","65")
                     }){Text("Reset glass effects")}
                 }
@@ -207,19 +219,32 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
             "Download Settings"->{
                 PreferenceRow("Wi-Fi only","Use Wi-Fi for new downloads",wifi,{wifi=it;settings.wifiOnly=it})
                 HorizontalDivider()
-                Text("Download location",style=MaterialTheme.typography.titleMedium)
-                listOf("Video","Image","Audio").forEach { kind ->
-                    TextButton(onClick={locationDialog=kind},modifier=Modifier.fillMaxWidth()){
-                        Column(Modifier.weight(1f)){Text("$kind download location");Text(remember(kind,locationVersion){settings.location(kind)},style=MaterialTheme.typography.bodySmall)}
-                        Text("›")
-                    }
+                Column(Modifier.fillMaxWidth().clickable{locationDialog=true}.padding(vertical=10.dp)){
+                    Text("Default download location")
+                    Text(destination,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
                 }
+                StoredToggle("Floating download button","Show when media is detected",settings.flag("floating",true)){settings.setFlag("floating",it)}
                 HorizontalDivider()
                 StoredToggle("Show download details","Show transfer size and file type",settings.downloadDetails){settings.downloadDetails=it}
                 StoredToggle("Enable download history","Keep completed entries in Transfers; saved files remain accessible",settings.downloadHistory){settings.downloadHistory=it}
-                TextButton(onClick={maxDialog=true}){Text("Max downloads: $max  ›")}
                 StoredToggle("Play sound on completion","While the app is running; follows device sound settings",settings.completionSound){settings.completionSound=it}
                 StoredToggle("Vibrate on completion","While the app is running",settings.completionVibration){settings.completionVibration=it}
+                HorizontalDivider()
+                Text("Delete or remove downloads",style=MaterialTheme.typography.titleMedium)
+                var removal by remember{mutableStateOf(settings.choice("removal","Ask each time"))}
+                listOf("Ask each time","Remove from history","Delete from device").forEach{mode->
+                    Row(Modifier.fillMaxWidth().clickable{removal=mode;settings.choose("removal",mode)}.padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                        RadioButton(removal==mode,null);Text(mode,Modifier.padding(start=12.dp))
+                    }
+                }
+                StoredToggle("Manage downloads with another app","Offer compatible apps for direct file links",settings.flag("externalManager",false)){settings.setFlag("externalManager",it)}
+                HorizontalDivider()
+                Text("Auto convert to MP4",style=MaterialTheme.typography.titleMedium)
+                Text("Convert completed local files while the app is open. Originals are preserved. Codec support varies by device.",style=MaterialTheme.typography.bodySmall)
+                listOf("M3U8 (HLS)" to "m3u8","MPD (DASH)" to "mpd","WEBM" to "webm","MKV" to "mkv","MOV" to "mov","OGG" to "ogg","FLV" to "flv","AVI" to "avi","ASF" to "asf","3GP" to "3gp","WMV" to "wmv").forEach{(label,format)->
+                    if(format=="mpd")Text("MPD (DASH) — stream export not supported yet",style=MaterialTheme.typography.bodyMedium)
+                    else StoredToggle(label,"",settings.autoConvert(format)){settings.setAutoConvert(format,it)}
+                }
             }
             "Ad blocking"->{
                 PreferenceRow(if(settings.geckoEnabled)"Filter ad media" else "Block website ads","Exclude known advertising networks",adBlock,{adBlock=it;settings.adBlock=it})
@@ -294,30 +319,41 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 Text(if(vpn)"System VPN active" else "System VPN not detected",style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS))}.onFailure{notice="VPN settings unavailable"}}){Text("Open Android VPN settings")}
             }
-            "Auto convert to MP4"->{
-                Text("Convert completed local files while the app is open. Originals are preserved. Codec support varies by device.",style=MaterialTheme.typography.bodySmall)
-                listOf("M3U8 (HLS)" to "m3u8","MPD (DASH)" to "mpd","WEBM" to "webm","MKV" to "mkv","MOV" to "mov","OGG" to "ogg","FLV" to "flv","AVI" to "avi","ASF" to "asf","3GP" to "3gp","WMV" to "wmv").forEach{(label,format)->
-                    if(format=="mpd")Text("MPD (DASH) — stream export not supported yet",style=MaterialTheme.typography.bodyMedium)
-                    else StoredToggle(label,"",settings.autoConvert(format)){settings.setAutoConvert(format,it)}
-                }
-            }
             "Feedback"->{
                 TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/saifalisew1508/Android-Downloader/issues/new")))}}){Text("Feedback")}
             }
         }
         if(notice.isNotEmpty())Text(notice)
     }
-    locationDialog?.let{kind->
-        var selected by remember(kind,locationVersion){mutableStateOf(settings.location(kind))}
-        AlertDialog(onDismissRequest={locationDialog=null},title={Text("$kind download location")},text={
-            Column {
-                listOf("In-app","External storage","Media library").forEach{option->
-                    Row(verticalAlignment=Alignment.CenterVertically){RadioButton(selected==option,{selected=option});Column{Text(option);Text(when(option){"In-app"->"App-specific folder (removed on uninstall)";"Media library"->when(kind){"Video"->"Movies";"Image"->"Pictures";else->"Music"};else->"Downloads / Velox"},style=MaterialTheme.typography.bodySmall)}}
+    if(locationDialog){
+        var selected by remember{mutableStateOf(settings.destination())}
+        AlertDialog(onDismissRequest={locationDialog=false},title={Text("Download location")},text={
+            Column{
+                for(option in listOf("In-app","External storage","Media library")){
+                    val external=option=="External storage"
+                    val chosen=selected==option||(external&&selected.startsWith("content:"))
+                    Row(Modifier.fillMaxWidth().clickable{
+                        if(external&&chosen)picker.launch(null) else selected=option
+                    }.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+                        RadioButton(chosen,null)
+                        Column(Modifier.padding(start=12.dp)){
+                            Text(option)
+                            Text(when(option){
+                                "In-app"->"Removed on uninstall"
+                                "Media library"->"Movies, Pictures, Music"
+                                else->if(selected.startsWith("content:"))destination else "Downloads/Velox"
+                            },style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if(external&&chosen){
+                        TextButton(onClick={picker.launch(null)}){Text("Choose another folder")}
+                        if(selected.startsWith("content:"))TextButton(onClick={selected="External storage"}){Text("Reset to Downloads/Velox")}
+                    }
                 }
             }
-        },confirmButton={Button(onClick={settings.setLocation(kind,selected);locationVersion++;locationDialog=null}){Text("Save")}},dismissButton={TextButton(onClick={locationDialog=null}){Text("Cancel")}})
+        },confirmButton={Button(onClick={settings.setDestination(selected);destination=settings.destinationLabel();locationDialog=false}){Text("Save")}},
+        dismissButton={TextButton(onClick={locationDialog=false}){Text("Cancel")}})
     }
-    if(maxDialog)AlertDialog(onDismissRequest={maxDialog=false},title={Text("Max downloads")},text={Column{Text("At most this many pending or active transfers. New requests are rejected when full.");Slider(value=max.toFloat(),onValueChange={max=it.toInt()},valueRange=1f..10f,steps=8);Text("$max downloads")}},confirmButton={Button(onClick={settings.maxDownloads=max;maxDialog=false}){Text("Save")}},dismissButton={TextButton(onClick={max=settings.maxDownloads;maxDialog=false}){Text("Cancel")}})
 }
 
 @Composable

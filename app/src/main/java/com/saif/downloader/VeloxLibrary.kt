@@ -20,12 +20,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 internal fun defaultBrowser(context:Context){
-    val roles=context.getSystemService(RoleManager::class.java)
-    runCatching{
-        if(roles.isRoleAvailable(RoleManager.ROLE_BROWSER)&&!roles.isRoleHeld(RoleManager.ROLE_BROWSER))
-            context.startActivity(roles.createRequestRoleIntent(RoleManager.ROLE_BROWSER))
-        else context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
-    }.onFailure{android.widget.Toast.makeText(context,"Open Default apps in Android settings",1).show()}
+    var owner=context
+    while(owner is android.content.ContextWrapper && owner !is MainActivity)owner=owner.baseContext
+    if(owner is MainActivity)owner.chooseBrowser() else openDefaults(context)
+}
+
+internal fun openDefaults(context:Context){
+    runCatching{context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
+        .onFailure{android.widget.Toast.makeText(context,"Settings → Apps → Default apps → Browser app → Velox",1).show()}
 }
 
 @Composable internal fun LibraryScreen(browser:GeckoBrowser,settings:AppSettings,name:String,close:()->Unit){
@@ -82,7 +84,7 @@ internal fun defaultBrowser(context:Context){
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Clear "+name.lowercase()+"?")},confirmButton={TextButton(onClick={update(emptyList());if(key=="history")browser.closedTabs.clear();confirm=false}){Text("Clear")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
 }
 
-@Composable internal fun ProviderIcon(name:String){
+@Composable internal fun ProviderIcon(name:String,template:String?=searchEngines[name]){
     if(name=="Google"){
         Canvas(Modifier.size(22.dp)){
             val pen=androidx.compose.ui.graphics.drawscope.Stroke(size.width*.17f)
@@ -92,5 +94,36 @@ internal fun defaultBrowser(context:Context){
             }
             drawLine(blue,center,center.copy(x=size.width*.99f),size.width*.17f)
         }
-    }else Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.primary,CircleShape),contentAlignment=Alignment.Center){Text(name.take(1),color=MaterialTheme.colorScheme.onPrimary)}
+    }else{
+        val host=template?.let{Uri.parse(it).host}
+        val icon=when(name){
+            "DuckDuckGo"->"https://duckduckgo.com/assets/icons/meta/DDG-icon_256x256.png"
+            "Bing"->"https://www.bing.com/sa/simg/favicon-trans-bg-blue-mg-png.png"
+            "Wikipedia (en)"->"https://en.wikipedia.org/static/favicon/wikipedia.ico"
+            "Brave"->"https://brave.com/static-assets/images/brave-logo-sans-text.svg"
+            else->"https://$host/favicon.ico"
+        }
+        coil.compose.SubcomposeAsyncImage(model=icon,contentDescription=null,modifier=Modifier.size(24.dp),
+            error={
+                if(name in searchEngines)coil.compose.AsyncImage(model="https://www.google.com/s2/favicons?domain=$host&sz=64",contentDescription=null,modifier=Modifier.size(24.dp))
+                else Icon(Icons.Default.Search,null)
+            },loading={Icon(Icons.Default.Search,null)})
+    }
+}
+
+internal fun AppSettings.providers():Map<String,String> = searchEngines+values("customProviders").mapNotNull{
+    val split=it.split("|",limit=2)
+    if(split.size==2)split[0] to split[1] else null
+}.toMap()
+
+internal fun AppSettings.defaultEngine(privateTab:Boolean=false):String{
+    val normal=choice("engine","Google")
+    val name=if(privateTab)choice("privateEngine","Same as normal") else normal
+    return if(name=="Same as normal")normal else name
+}
+
+internal fun AppSettings.searchUrl(engine:String,input:String):String{
+    val template=providers()[engine]?:searchEngines.getValue("Google")
+    val q=Uri.encode(input)
+    return if("%s" in template)template.replace("%s",q)else template+q
 }

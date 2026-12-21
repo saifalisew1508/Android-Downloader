@@ -82,3 +82,20 @@ main.currentTime=2;
 listeners.timeupdate({target:main});
 timer();
 assert.match(latest().frame,/^data:image/);
+
+// A shared post can publish the actual file independently of a blob player.
+resources.length=0;
+players.length=0;
+doc.querySelectorAll=()=>[];
+doc.querySelector=s=>s.includes('og:video:url')?{content:"https://cdn.test/post.mp4"}:null;
+for(const host of ["www.instagram.com","m.facebook.com","www.tiktok.com","x.com","www.reddit.com"]){
+  doc.baseURI=doc.URL="https://"+host+"/post/42";
+  doc.title=host+" trip";
+  scan();
+  assert.equal(sent.at(-1)[0].url,"https://cdn.test/post.mp4");
+  assert.equal(sent.at(-1)[0].title,doc.title);
+}
+const previous=sent.length;
+doc.baseURI=doc.URL="https://fakex.com/post/42";
+scan();
+assert.equal(sent.length,previous);

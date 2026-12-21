@@ -75,6 +75,8 @@
       since=(performance.now?.()||0)-1500;
       sent.clear();pageInfo="";
     }
+    const host=new URL(document.baseURI).hostname;
+    const social=/(^|\.)(instagram\.com|facebook\.com|fb\.watch|fb\.com|tiktok\.com|x\.com|twitter\.com|reddit\.com|redd\.it)$/i.test(host);
     const objects=videoObjects();
     const unique=objects.length===1?objects[0]:null;
     const meta=k=>document.querySelector('meta[property="'+k+'"],meta[name="'+k+'"]')?.content;
@@ -144,6 +146,35 @@
         }
       }
     }
+    // Only collect exposed media URLs, never the post or embedded player HTML.
+    if(social&&!players.some(v=>v.mediaKeys)){
+      const caption=titleOf(meta("og:description"),meta("twitter:description"),title);
+      function video(src,name,image){
+        const url=absolute(src);
+        if(!url||url===document.URL||byUrl.get(url)?.playback||/\/(?:embed|player)\//i.test(url))return;
+        const current=byUrl.get(url)||{};
+        byUrl.set(url,{...current,url,agent:navigator.userAgent,title:name||current.title||caption,poster:image||current.poster||poster});
+      }
+      for(const obj of objects)video(obj.url,obj.title,obj.poster);
+      for(const key of ["og:video:secure_url","og:video:url","og:video","twitter:player:stream"]){
+        if(key.startsWith("og:")&&meta("og:video:type")==="text/html")continue;
+        video(meta(key),caption,poster);
+      }
+      function photo(src,name,width,height){
+        const url=absolute(src);
+        if(!url||byUrl.has(url)||excluded.has(url))return;
+        add(url,{type:"Image",poster:url,title:name||caption,width,height});
+      }
+      const photos=document.querySelectorAll('article img, [data-testid="tweetPhoto"] img, [data-e2e="photo-image"] img, [role="main"] img[data-visualcompletion="media-vc-image"], shreddit-post img');
+      for(const img of photos){
+        if(!img.complete||img.naturalWidth<320||img.naturalHeight<200||img.closest('[data-ad-slot],[data-ad-client],.ad-container'))continue;
+        const rect=img.getBoundingClientRect();
+        if(rect.width<150||rect.height<100||rect.bottom<0||rect.top>window.innerHeight)continue;
+        photo(img.currentSrc||img.src,titleOf(img.alt,caption),img.naturalWidth,img.naturalHeight);
+      }
+      if(!players.length&&!byUrl.size&&poster&&/\/(p|photo|photos|status|comments|gallery)\b/i.test(location.pathname))
+        photo(poster,caption);
+    }
     for (const [url,item] of byUrl) {
       if (excluded.has(url)) continue;
       const json = JSON.stringify(item);
@@ -173,6 +204,9 @@
   document.addEventListener("timeupdate",e=>{
     const f=frames.get(e.target);
     if(f&&!f.jpeg&&f.tries<5&&Math.abs(f.time-e.target.currentTime)>=0.7)schedule();
+  },true);
+  document.addEventListener("load",e=>{
+    if(e.target?.tagName==="IMG"&&e.target.naturalWidth>=320&&/(^|\.)(instagram\.com|facebook\.com|tiktok\.com|x\.com|twitter\.com|reddit\.com)$/i.test(new URL(document.baseURI).hostname))schedule();
   },true);
   setInterval(scan,10000);
   for (const event of ["loadedmetadata","loadeddata","playing","resize"]) document.addEventListener(event,schedule,true);

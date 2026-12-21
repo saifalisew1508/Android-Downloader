@@ -46,7 +46,6 @@ internal object PlayerFiles {
         val expected=if(header("Content-Encoding").orEmpty().let{it.isBlank()||it=="identity"})header("Content-Length")?.toLongOrNull() else null
         val resolver=context.contentResolver
         val location=record.getString("location")
-        val inApp=location=="In-app"
         BufferedInputStream(checkNotNull(response.body){"Empty response"},65536).use{input->
             val prefix=ByteArray(64)
             input.mark(128)
@@ -67,18 +66,7 @@ internal object PlayerFiles {
             }
             val mime="video/"+ext
             val name=record.getString("title").take(54)+"-"+(-id).toString().takeLast(8)+"."+ext
-            val dest=if(inApp){
-                val dir=checkNotNull(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES))
-                androidx.core.content.FileProvider.getUriForFile(context,context.packageName+".files",java.io.File(dir,name))
-            }else{
-                val library=location=="Media library"
-                checkNotNull(resolver.insert(if(library)MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
-                    put(MediaStore.MediaColumns.DISPLAY_NAME,name)
-                    put(MediaStore.MediaColumns.MIME_TYPE,mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH,if(library)Environment.DIRECTORY_MOVIES else "Download/Velox")
-                    put(MediaStore.MediaColumns.IS_PENDING,1)
-                })){"Cannot create file"}
-            }
+            val dest=createOutput(context,location,name,mime)
             var complete=false
             try{
                 store.update(id){it.put("output",dest.toString()).put("title",name).put("mime",mime).put("total",expected?:-1L).put("detail","Downloading")}
@@ -101,7 +89,7 @@ internal object PlayerFiles {
                 }
                 currentCoroutineContext().ensureActive()
                 check(n>0&&(expected==null||n==expected)){"Incomplete video"}
-                if(!inApp)check(resolver.update(dest,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
+                finishOutput(context,dest)
                 store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",n).put("total",n).put("detail","")}
                 complete=true
             }finally{if(!complete)runCatching{resolver.delete(dest,null,null)}}

@@ -22,7 +22,7 @@ internal fun SiteDownload(browser:GeckoBrowser,response:WebResponse){
     val name=remember(response){safeFileName(URLUtil.guessFileName(response.uri,response.header("Content-Disposition"),type))}
     fun cancel(){response.discardBody();browser.attachment=null}
     AlertDialog(onDismissRequest={cancel()},title={Text("Download file?")},text={
-        Text(name+"\n"+android.net.Uri.parse(response.uri).host.orEmpty()+"\nDownloads / Velox")
+        Text(name+"\n"+android.net.Uri.parse(response.uri).host.orEmpty()+"\n"+AppSettings(context).destinationLabel())
     },dismissButton={TextButton(onClick={cancel()}){Text("Cancel")}},confirmButton={
         TextButton(onClick={
             browser.attachment=null
@@ -33,7 +33,7 @@ internal fun SiteDownload(browser:GeckoBrowser,response:WebResponse){
             }else{
                 Toast.makeText(context,"Saving "+name,0).show()
                 browser.fileScope.launch{
-                    val message=try{saveAttachment(context,response,name,type);"Saved to Downloads / Velox"}
+                    val message=try{saveAttachment(context,response,name,type);"Saved to "+settings.destinationLabel()}
                     catch(e:Exception){"File could not be saved"}
                     withContext(Dispatchers.Main){Toast.makeText(context,message,1).show()}
                 }
@@ -46,12 +46,7 @@ private suspend fun saveAttachment(context:Context,response:WebResponse,name:Str
     val resolver=context.contentResolver
     val expected=if(response.header("Content-Encoding").orEmpty().let{it.isEmpty()||it=="identity"})response.header("Content-Length")?.toLongOrNull() else null
     checkNotNull(response.body).use{input->
-        val uri=checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply{
-            put(MediaStore.MediaColumns.DISPLAY_NAME,name)
-            put(MediaStore.MediaColumns.MIME_TYPE,type)
-            put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/Velox")
-            put(MediaStore.MediaColumns.IS_PENDING,1)
-        }))
+        val uri=createOutput(context,AppSettings(context).destination(),name,type)
         var complete=false
         try{
             val count=checkNotNull(resolver.openOutputStream(uri)).use{out->
@@ -66,7 +61,7 @@ private suspend fun saveAttachment(context:Context,response:WebResponse,name:Str
                 n
             }
             check(count>0&&(expected==null||count==expected))
-            check(resolver.update(uri,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)>0)
+            finishOutput(context,uri)
             complete=true
         }finally{if(!complete)resolver.delete(uri,null,null)}
     }

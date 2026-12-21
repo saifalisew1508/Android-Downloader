@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.sp
 private val groups=linkedMapOf(
     "General" to listOf("Search","Tabs","Homepage","Customize","Passwords","Autofill","Accessibility","Language","Translations","Page summaries","Set as default browser"),
     "Privacy and security" to listOf("Private browsing","HTTPS-Only Mode","DNS over HTTPS","Enhanced Tracking Protection","Site settings","Delete browsing data","Delete browsing data on quit","Notifications","Data collection"),
-    "Advanced" to listOf("Extensions","Ad blocking","Open links in apps","Download Settings","Auto convert to MP4","Network","Browser engine","Browser Labs","Remote debugging via USB","Local Network Access / Nearby Devices"),
+    "Advanced" to listOf("Extensions","Ad blocking","Open links in apps","Download Settings","Network","Browser engine","Browser Labs","Remote debugging via USB","Local Network Access / Nearby Devices"),
     "About" to listOf("Feedback","About Velox")
 )
 
@@ -46,6 +46,8 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
     val scroll=rememberScrollState()
     fun back(){
         when{
+            section in listOf("Default search engine","Manage alternative search engines")->section="Search"
+            section=="Auto convert to MP4"->section="Download Settings"
             section.isNotEmpty()->section=""
             searching->{searching=false;query=""}
             else->exit()
@@ -71,7 +73,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         "Open links in apps"->if(settings.externalApps)"Allow in legacy WebView" else "Off"
         "Notifications"->if(context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())"Allowed" else "Not allowed"
         "Network"->"Private DNS and VPN"
-        "Download Settings"->"Wi-Fi, storage, history and transfer limits"
+        "Download Settings"->"Storage, Wi-Fi, history and MP4 conversion"
         "Extensions"->"uBlock Origin, Ghostery and AdGuard"
         else->""
     }
@@ -130,7 +132,8 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                                 val roles=context.getSystemService(android.app.role.RoleManager::class.java)
                                 var held by remember{mutableStateOf(roles.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))}
                                 androidx.lifecycle.compose.LifecycleResumeEffect(context){held=roles.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER);onPauseOrDispose{}}
-                                Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){Text(name,Modifier.weight(1f));Switch(held,{defaultBrowser(context)})}
+                                Option(name,if(held)"Velox is the default" else "Choose Velox for web links"){defaultBrowser(context)}
+                                Option("Open Android default apps","Browser app"){openDefaults(context)}
                             }else if(name=="Remote debugging via USB"){
                                 var debug by remember{mutableStateOf(browser.runtime.settings.getRemoteDebuggingEnabled())}
                                 Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
@@ -154,7 +157,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         }else key(section){
             if(section in listOf("Download Settings","Network","Feedback","Browser engine","Ad blocking","Delete browsing data","Customize","Auto convert to MP4")){
                 if(section=="Download Settings"||section=="Ad blocking")Spacer(inset)
-                if(section=="Download Settings")toggle("Floating download button","floating",true)
+                
                 if(section=="Ad blocking")Option("Manage browser extensions","Install or enable a website blocker"){sheet="Extensions"}
                 Box(Modifier.weight(1f).then(if(section=="Download Settings"||section=="Ad blocking")Modifier else inset)){legacy(section)}
             }else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).then(inset)){
@@ -165,18 +168,58 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         options("parallel",listOf("1","2","3","4"),"3")
                         toggle("Show tab previews","previews",true)
                     }
-                    "Search"->{
-                        var engine by remember{mutableStateOf(settings.choice("engine","Google"))}
-                        Text("Default search engine",Modifier.padding(18.dp),style=MaterialTheme.typography.titleMedium)
-                        searchEngines.keys.forEach{name->
-                            Row(Modifier.fillMaxWidth().clickable{engine=name;settings.choose("engine",name)}.padding(16.dp)){
-                                RadioButton(engine==name,null)
-                                Text(name,Modifier.padding(start=16.dp))
+                    "Default search engine"->{
+                        var normal by remember{mutableStateOf(settings.defaultEngine())}
+                        var privateName by remember{mutableStateOf(settings.choice("privateEngine","Same as normal"))}
+                        var providers by remember{mutableStateOf(settings.providers())}
+                        var add by remember{mutableStateOf(false)}
+                        for(privateTab in listOf(false,true)){
+                            if(privateTab)Text("Private browsing default search engine",Modifier.padding(18.dp),style=MaterialTheme.typography.titleMedium)
+                            val names=if(privateTab)listOf("Same as normal")+providers.keys else providers.keys.toList()
+                            names.forEach{name->
+                                Row(Modifier.fillMaxWidth().clickable{
+                                    if(privateTab){privateName=name;settings.choose("privateEngine",name)}
+                                    else{normal=name;settings.choose("engine",name)}
+                                }.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+                                    RadioButton(name==(if(privateTab)privateName else normal),null)
+                                    Spacer(Modifier.width(20.dp))
+                                    if(name in providers)ProviderIcon(name,providers[name])
+                                    Text(name,Modifier.padding(start=16.dp))
+                                }
                             }
+                            HorizontalDivider()
                         }
-                        HorizontalDivider()
-                        Text("Alternative engines in the search menu",Modifier.padding(18.dp))
-                        searchEngines.keys.filter{it!=engine}.forEach{key(it){toggle(it,"show_"+it,true)}}
+                        Option("+  Add search engine"){add=true}
+                        if(add){
+                            var label by remember{mutableStateOf("")}
+                            var url by remember{mutableStateOf("")}
+                            val valid=label.isNotBlank()&&label !in listOf("Same as normal","Bookmarks","Tabs","History","Search settings")&&label !in providers&&'|' !in label&&
+                                url.startsWith("https://")&&"%s" in url.substringAfter("://","").substringAfter('/',"")&&
+                                validatedUrl(url.replace("%s","test"))!=null
+                            AlertDialog(onDismissRequest={add=false},title={Text("Add search engine")},text={Column{
+                                OutlinedTextField(label,{label=it.take(40)},singleLine=true,label={Text("Name")})
+                                OutlinedTextField(url,{url=it.trim()},singleLine=true,label={Text("Search URL")})
+                                Text("Use %s for the query, e.g. https://example.org/search?q=%s")
+                            }},confirmButton={TextButton(enabled=valid,onClick={
+                                settings.save("customProviders",listOf(label+"|"+url)+settings.values("customProviders"))
+                                providers=settings.providers();add=false
+                            }){Text("Add")}},dismissButton={TextButton(onClick={add=false}){Text("Cancel")}})
+                        }
+                    }
+                    "Manage alternative search engines"->{
+                        settings.providers().forEach{(name,url)->key(name){
+                            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+                                ProviderIcon(name,url)
+                                Box(Modifier.weight(1f)){
+                                    if(name==settings.defaultEngine()||name==settings.defaultEngine(true))Text(name+" · Default",Modifier.padding(16.dp))
+                                    else toggle(name,"show_"+name,true)
+                                }
+                            }
+                        }}
+                    }
+                    "Search"->{
+                        Option("Default search engine",settings.defaultEngine()){section="Default search engine"}
+                        Option("Manage alternative search engines","Edit engines visible in the search menu"){section="Manage alternative search engines"}
                         toggle("Google Lens shortcut when using Google","lens",false)
                         Option("Add search widget to Home screen","Opens Velox with the keyboard ready"){
                             val manager=android.appwidget.AppWidgetManager.getInstance(context)
@@ -185,7 +228,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         }
                         HorizontalDivider()
                         Text("Online suggestions",Modifier.padding(18.dp),style=MaterialTheme.typography.titleMedium)
-                        Text("Send typed search words to Google, Bing, Wikipedia or DuckDuckGo when selected. Perplexity uses local results only.",Modifier.padding(horizontal=18.dp))
+                        Text("Send typed search words to Google, Bing, Wikipedia or DuckDuckGo when selected. Other engines use local suggestions only.",Modifier.padding(horizontal=18.dp))
                         toggle("Show search suggestions","online")
                         toggle("Allow online suggestions in private tabs","onlinePrivate")
                         toggle("Show Google trending searches on empty input","trends")
