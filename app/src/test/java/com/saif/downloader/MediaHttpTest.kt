@@ -61,12 +61,13 @@ class MediaHttpTest {
         }
     }
 
-    @Test fun publicRangeRejectionUsesOrdinaryGet(){
+    @Test fun publicProbeUsesOneOrdinaryGetWithoutRange(){
+        val ranges=AtomicInteger()
         val calls=AtomicInteger()
         val bytes=byteArrayOf(0,0,0,16,102,116,121,112,105,115,111,109,0,0,0,0)
         withServer({e->
             calls.incrementAndGet()
-            if(e.requestHeaders.getFirst("Range")!=null)e.sendResponseHeaders(416,-1)
+            if(e.requestHeaders.getFirst("Range")!=null){ranges.incrementAndGet();e.sendResponseHeaders(416,-1)}
             else{
                 e.responseHeaders.add("Content-Type","video/mp4")
                 e.sendResponseHeaders(200,bytes.size.toLong())
@@ -76,7 +77,8 @@ class MediaHttpTest {
             val result=MediaProbe.enrich(MediaLinkResult(url,"Video",playback=false))
             assertTrue(result.failure,result.verified)
             assertEquals(16L,result.bytes?:-1L)
-            assertEquals(2,calls.get())
+            assertEquals(0,ranges.get())
+            assertEquals(1,calls.get())
         }
     }
     @Test fun singleUsePlaylistIsReadOnce(){

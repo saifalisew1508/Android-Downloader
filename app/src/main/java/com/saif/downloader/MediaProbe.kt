@@ -82,7 +82,7 @@ object MediaProbe {
             // Player probes use the same ordinary GET as a new file transfer.
             // Read only a bounded prefix even on servers that return the entire file.
             val c=open(item.url,"GET",item.request)?:return fail("No HTTP response")
-            var result=item
+            var result=item.copy(variants=emptyList())
             var document:String?=null
             try{
                 if(c.responseCode !in listOf(200,206))return fail(mediaHttpFailure(c.responseCode))
@@ -138,8 +138,9 @@ object MediaProbe {
                     protectedStream=protectedStream||child.isProtected
                     live=child.live
                 }
-                val bw=meta.variants.mapNotNull{it.bandwidth}.maxOrNull()
-                result=result.copy(bytes=null,duration=duration,variants=result.variants.ifEmpty{meta.variants},isProtected=protectedStream,live=live,requiresMuxer=meta.requiresMuxer,
+                val available=result.variants.ifEmpty{meta.variants}
+                val bw=available.mapNotNull{it.bandwidth}.maxOrNull()
+                result=result.copy(bytes=null,duration=duration,variants=available,isProtected=protectedStream,live=live,requiresMuxer=meta.requiresMuxer,
                     verified=true,estimatedBytes=if(duration!=null&&bw!=null&&!live)(duration*bw/8.0).toLong().takeIf{it>0}else null)
             }
             result
