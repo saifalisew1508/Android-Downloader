@@ -78,7 +78,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
     val activeId get()=current
     var desktop by mutableStateOf(false)
         private set
-    var detectedDownload by mutableStateOf("")
+    var detectedDownload by mutableStateOf<MediaLinkResult?>(null)
     private var closed=false
     private val observed=ConcurrentHashMap<Int,MutableSet<String>>()
     private val playback=mutableMapOf<Int,LinkedHashMap<String,MediaLinkResult>>()
@@ -158,7 +158,12 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
                     persistTabs()
                 }
             }
-            setDownloadListener { url,_,_,_,_ -> if(validatedUrl(url)!=null) detectedDownload=url }
+            setDownloadListener { link,agent,disposition,mime,length ->
+                if(validatedUrl(link)!=null)detectedDownload=MediaLinkResult(link,mediaFormat(link,mime),
+                    title=attachmentName(link,disposition,mime),mime=mime,bytes=length.takeIf{it>0},
+                    request=MediaRequestContext(publicOrigin(this.url),agent))
+                else android.widget.Toast.makeText(context,"Unsupported download link",1).show()
+            }
             this@BrowserSession.url.takeIf{it.isNotBlank()}?.let{loadUrl(it)}
         }
     }
@@ -418,11 +423,10 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
             }
         }
     }
-    if(browser.detectedDownload.isNotBlank()) {
-        val link=browser.detectedDownload
-        AlertDialog(onDismissRequest={browser.detectedDownload=""},title={Text("Download file?")},text={Text(link,maxLines=3,overflow=TextOverflow.Ellipsis)},
-            confirmButton={TextButton(onClick={browser.detectedDownload="";onDownload(link)}){Text("Continue")}},
-            dismissButton={TextButton(onClick={browser.detectedDownload=""}){Text("Cancel")}})
+    browser.detectedDownload?.let{file->
+        AlertDialog(onDismissRequest={browser.detectedDownload=null},title={Text("Download file?")},text={Text(file.title+"\n"+AppSettings(androidx.compose.ui.platform.LocalContext.current).destinationLabel())},
+            confirmButton={TextButton(onClick={browser.detectedDownload=null;onVerifiedDownload(file)}){Text("Download")}},
+            dismissButton={TextButton(onClick={browser.detectedDownload=null}){Text("Cancel")}})
     }
     if(dialog.isNotEmpty()) {
         ModalBottomSheet(onDismissRequest={dialog=""},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=MaterialTheme.colorScheme.surface,contentColor=MaterialTheme.colorScheme.onSurface) {

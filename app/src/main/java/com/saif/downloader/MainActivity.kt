@@ -110,6 +110,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(engine){
+                if(!settings.flag("indexedAttachments21",false)){
+                    withContext(Dispatchers.IO){
+                        runCatching{engine.restoreSavedFiles()}.onSuccess{settings.setFlag("indexedAttachments21",true)}
+                    }
+                    requests.trySend(Unit)
+                }
+            }
+            LaunchedEffect(engine){
                 this@MainActivity.repeatOnLifecycle(Lifecycle.State.STARTED){
                     while(true){
                         val snapshot=withContext(Dispatchers.IO){runCatching{engine.list()}.getOrNull()}
@@ -231,6 +239,22 @@ class MainActivity : ComponentActivity() {
         val clipboard = LocalClipboardManager.current
 
         fun refresh(){requests.trySend(Unit)}
+        var scanning by remember{mutableStateOf(false)}
+        fun restoreFiles(){
+            if(scanning)return
+            scanning=true
+            scope.launch{
+                val message=try{
+                    val count=withContext(Dispatchers.IO){engine.restoreSavedFiles()}
+                    refresh()
+                    if(count==0)"No additional completed files found in Downloads/Velox" else "Found $count saved files. See Files."
+                }catch(e:Exception){
+                    if(e is kotlinx.coroutines.CancellationException)throw e
+                    "Could not check Downloads/Velox. Open Device downloads."
+                }finally{scanning=false}
+                snack.showSnackbar(message)
+            }
+        }
         LaunchedEffect(engine,filesOnly){refresh()}
         LaunchedEffect(shared) { if (shared.isNotBlank()) { url = shared;showNew=true; consumed() } }
         fun download(value: String, clear: Boolean = false, streamTitle:String?=null) {
@@ -288,6 +312,9 @@ class MainActivity : ComponentActivity() {
                 if(!filesOnly)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     TextButton(onClick={showNew=!showNew}){Text(if(showNew)"Close" else "＋  New download")}
                     TextButton(onClick={runCatching{startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))}.onFailure{Toast.makeText(this@MainActivity,"Open Downloads in Files",0).show()}}){Text("Device downloads")}
+                }
+                if(filesOnly)TextButton(onClick={restoreFiles()},enabled=!scanning){
+                    Text(if(scanning)"Checking Downloads/Velox…" else "Find saved files in Downloads/Velox")
                 }
                 if(filesOnly||transfers.isNotEmpty()){
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -353,7 +380,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }){Text(if(entry.pausedStream)"Resume" else "Pause")}
                                         }
-                                        if(entry.failed&&entry.url.isBlank())Text("Open the video page to try again",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                                        if(entry.failed&&entry.url.isBlank())Text("Reopen the website link to retry",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                                         if (entry.failed&&entry.url.isNotBlank()) TextButton(enabled = !submitting, onClick = { download(entry.url,streamTitle=if(entry.stream)entry.name else null) }) { Text("Retry") }
                                         TextButton(onClick = {
                                             if(!filesOnly&&entry.complete&&settings.choice("removal","Ask each time")=="Remove from history")forget(entry)

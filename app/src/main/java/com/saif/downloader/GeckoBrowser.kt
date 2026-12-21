@@ -190,9 +190,14 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         }
         session.contentDelegate=object:GeckoSession.ContentDelegate{
             override fun onExternalResponse(session:GeckoSession,response:WebResponse){
-                if(closed||tab!==tabs.getOrNull(selected)||attachment!=null||response.statusCode!=200||response.body==null||validatedUrl(response.uri)==null){
+                if(closed||tab !in tabs||attachment!=null||response.fullLength()==null||response.body==null||validatedUrl(response.uri)==null){
                     response.discardBody()
-                    if(response.statusCode>=400)android.widget.Toast.makeText(context,mediaHttpFailure(response.statusCode),1).show()
+                    if(!closed)android.widget.Toast.makeText(context,when{
+                        attachment!=null->"Confirm the pending download first"
+                        response.statusCode>=400->mediaHttpFailure(response.statusCode)
+                        response.statusCode==206->"Server sent only a partial file"
+                        else->"No downloadable response received"
+                    },1).show()
                     return
                 }
                 attachment=response
@@ -308,7 +313,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             else->dialog=action
         }
     })
-    browser.attachment?.let{SiteDownload(browser,it)}
+    browser.attachment?.let{SiteDownload(browser,it){onPage("Downloads")}}
     if(dialog=="Secure DNS")GeckoDnsDialog(browser,settings){dialog=""}
     if(dialog=="Protection")ModalBottomSheet(onDismissRequest={dialog=""}){
         Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally){

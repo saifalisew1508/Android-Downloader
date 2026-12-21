@@ -56,6 +56,29 @@ class StreamStore(private val context: Context) {
         WorkManager.getInstance(context).enqueue(request)
         return id
     }
+    fun enqueueAttachment(response:org.mozilla.geckoview.WebResponse,name:String,mime:String,length:Long){
+        val settings=AppSettings(context)
+        val id=synchronized(lock){
+            var key=-System.currentTimeMillis()
+            while(get(key)!=null)key--
+            key
+        }
+        // The connection is already open. Do not wait for a new network constraint.
+        val request=OneTimeWorkRequestBuilder<StreamWorker>().setInputData(workDataOf("id" to id)).build()
+        val job=JSONObject().put("file",true).put("attachment",true).put("title",name).put("mime",mime)
+            .put("total",length).put("location",settings.destination()).put("folder",settings.destinationLabel())
+            .put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING)
+        Attachments.register(id,response)
+        try{
+            check(put(id,job)){"Could not record transfer"}
+            settings.markQueued(id)
+            WorkManager.getInstance(context).enqueue(request).result.get()
+        }catch(e:Exception){
+            Attachments.close(id)
+            update(id){it.put("status",DownloadManager.STATUS_FAILED).put("detail","Could not schedule file download")}
+            throw e
+        }
+    }
     fun enqueueFile(url:String,name:String,mime:String?,location:String,headers:MediaRequestContext):Long{
         val id=synchronized(lock){var key=-System.currentTimeMillis();while(get(key)!=null)key--;key}
         val request=work(id)
@@ -94,6 +117,7 @@ class StreamStore(private val context: Context) {
         Unit
     }
     fun remove(id:Long) {
+        Attachments.close(id)
         PlayerFiles.pending.remove(id)
         val record=get(id)?:return
         synchronized(lock){prefs.edit().remove(id.toString()).commit()}
@@ -205,6 +229,12 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         val folder=File(applicationContext.cacheDir,"stream-"+workerParamsId)
         try {
             setForeground(foreground(record.optString("title")))
+            if(record.optBoolean("attachment")){
+                output?.let{runCatching{resolver.delete(it,null,null)}}
+                output=null
+                Attachments.write(applicationContext,store,id,record)
+                return@withContext Result.success()
+            }
             if(record.optBoolean("file")){
                 output?.let{runCatching{resolver.delete(it,null,null)}}
                 val c=connection(record.getString("url"))
@@ -301,9 +331,13 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             output?.let{runCatching{applicationContext.contentResolver.delete(it,null,null)}}
             if(e is CancellationException)throw e
             PlayerFiles.pending.remove(id)
-            store.update(id){it.put("status",DownloadManager.STATUS_FAILED).put("detail",if(e is MediaHttpException)mediaHttpFailure(e.code) else if(record.optBoolean("player")&&e !is IllegalStateException&&e !is IllegalArgumentException)"Video transfer interrupted" else e.message?.take(180)?:"Stream download failed").remove("output")}
+            store.update(id){it.put("status",DownloadManager.STATUS_FAILED).put("detail",if(record.optBoolean("attachment"))when(e){
+                is SecurityException->"Folder permission lost. Choose the folder again."
+                is java.io.IOException->"Transfer interrupted. Check storage and connection, then reopen the link."
+                else->e.message?.take(140)?:"File transfer failed"
+            } else if(e is MediaHttpException)mediaHttpFailure(e.code) else if(record.optBoolean("player")&&e !is IllegalStateException&&e !is IllegalArgumentException)"Video transfer interrupted" else e.message?.take(180)?:"Stream download failed").remove("output")}
             Result.failure()
-        }finally{folder.deleteRecursively()}
+        }finally{if(record.optBoolean("attachment"))Attachments.close(id);folder.deleteRecursively()}
     }
 }
 
