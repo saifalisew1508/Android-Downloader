@@ -13,12 +13,16 @@ import org.mozilla.geckoview.*
 internal class ExtensionActions(private val browser:GeckoBrowser):WebExtension.ActionDelegate,WebExtension.TabDelegate {
     private val defaults=mutableStateMapOf<String,WebExtension.Action>()
     private val overrides=mutableStateMapOf<Pair<String,GeckoSession>,WebExtension.Action>()
+    var installedList by mutableStateOf(listOf<WebExtension>())
+        private set
     private var extensions=listOf<WebExtension>()
     private var closed=false
     var popup by mutableStateOf<GeckoSession?>(null)
     var heading by mutableStateOf("")
     fun update(list:List<WebExtension>){
         if(closed)return
+        installedList=list.filter{it.id!="media-bridge@android-downloader.local"}
+        installedList.forEach{warmInstalled(it)}
         extensions=list.filter{it.metaData?.enabled==true && it.id!="media-bridge@android-downloader.local"}
         defaults.keys.retainAll(extensions.map{it.id}.toSet())
         overrides.keys.removeAll{key->extensions.none{it.id==key.first}}

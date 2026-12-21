@@ -32,6 +32,7 @@ internal fun openDefaults(context:Context){
 
 @Composable internal fun LibraryScreen(browser:GeckoBrowser,settings:AppSettings,name:String,close:()->Unit){
     val key=if(name=="Bookmarks")"bookmarks" else "history"
+    val visited=remember(key){if(browser.current.privateMode||!settings.historyEnabled)emptySet() else settings.values("history").toSet()}
     var entries by remember(key){mutableStateOf(settings.values(key))}
     var searching by remember{mutableStateOf(false)}
     var query by remember{mutableStateOf("")}
@@ -49,7 +50,7 @@ internal fun openDefaults(context:Context){
                 IconButton(onClick={confirm=true},enabled=entries.isNotEmpty()){Icon(Icons.Default.Delete,"Clear "+name)}
             }
             if(key=="bookmarks"&&!browser.current.privateMode&&validatedUrl(browser.current.url)!=null)
-                TextButton(onClick={update((listOf(browser.current.url)+entries).distinct().take(100))}){Text("＋  Bookmark current page")}
+                TextButton(onClick={update((listOf(browser.current.url)+entries).distinct())}){Text("＋  Bookmark current page")}
             if(key=="history"&&!searching){
                 val recent=browser.closedTabs
                 LaunchedEffect(settings.historyEnabled){if(!settings.historyEnabled)recent.clear()}
@@ -72,7 +73,7 @@ internal fun openDefaults(context:Context){
                     Row(Modifier.fillMaxWidth().clickable{browser.navigate(url);close()}.padding(start=18.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
                         Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primaryContainer,RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){Text(domain.take(1).uppercase(),color=MaterialTheme.colorScheme.onPrimaryContainer)}
                         Column(Modifier.weight(1f).padding(start=16.dp)){
-                            Text(domain,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(domain,color=if(url in visited)Color(0xff4285ef)else MaterialTheme.colorScheme.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
                             Text(url.substringBefore('?'),style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick={update(entries-url)}){Icon(Icons.Default.Close,"Remove")}
@@ -83,6 +84,8 @@ internal fun openDefaults(context:Context){
     }
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Clear "+name.lowercase()+"?")},confirmButton={TextButton(onClick={update(emptyList());if(key=="history")browser.closedTabs.clear();confirm=false}){Text("Clear")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
 }
+
+internal fun providerArt(host:String?)="https://www.google.com/s2/favicons?domain=$host&sz=64"
 
 @Composable internal fun ProviderIcon(name:String,template:String?=searchEngines[name]){
     if(name=="Google"){
@@ -96,18 +99,9 @@ internal fun openDefaults(context:Context){
         }
     }else{
         val host=template?.let{Uri.parse(it).host}
-        val icon=when(name){
-            "DuckDuckGo"->"https://duckduckgo.com/assets/icons/meta/DDG-icon_256x256.png"
-            "Bing"->"https://www.bing.com/sa/simg/favicon-trans-bg-blue-mg-png.png"
-            "Wikipedia (en)"->"https://en.wikipedia.org/static/favicon/wikipedia.ico"
-            "Brave"->"https://brave.com/static-assets/images/brave-logo-sans-text.svg"
-            else->"https://$host/favicon.ico"
-        }
+        val icon=if(name in searchEngines)providerArt(host)else "https://$host/favicon.ico"
         coil.compose.SubcomposeAsyncImage(model=icon,contentDescription=null,modifier=Modifier.size(24.dp),
-            error={
-                if(name in searchEngines)coil.compose.AsyncImage(model="https://www.google.com/s2/favicons?domain=$host&sz=64",contentDescription=null,modifier=Modifier.size(24.dp))
-                else Icon(Icons.Default.Search,null)
-            },loading={Icon(Icons.Default.Search,null)})
+            error={Icon(Icons.Default.Search,null)},loading={Icon(Icons.Default.Search,null)})
     }
 }
 

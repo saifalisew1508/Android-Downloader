@@ -20,6 +20,20 @@ import kotlinx.coroutines.delay
 
 class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("downloader_settings",Context.MODE_PRIVATE)
+    init {
+        if(!prefs.getBoolean("starterSites25",false)){
+            val sites=listOf("https://www.google.com","https://www.cricbuzz.com","https://www.facebook.com",
+                "https://www.instagram.com","https://x.com","https://www.reddit.com","https://www.threads.com",
+                "https://hdhub4u.eat/","http://vegamovies.is","https://toonworld4all.me")
+            val edit=prefs.edit()
+            for(key in listOf("shortcuts","bookmarks")){
+                val existing=values(key)
+                val known=existing.map{it.trimEnd('/')}.toSet()
+                edit.putString(key,(existing+sites.filterNot{it.trimEnd('/') in known}).joinToString("\n"))
+            }
+            edit.putBoolean("starterSites25",true).apply()
+        }
+    }
     fun flag(key:String,default:Boolean)=prefs.getBoolean(key,default)
     fun setFlag(key:String,value:Boolean){prefs.edit().putBoolean(key,value).apply()}
     fun choice(key:String,default:String)=values(key).firstOrNull()?:default
@@ -95,7 +109,7 @@ class AppSettings(context: Context) {
     fun save(key:String,values:List<String>){
         val clean=values.map{it.replace('\n',' ').replace('\r',' ')}
         val entries=if(key=="tabs"||key=="gecko_tabs")clean else clean.distinct()
-        prefs.edit().putString(key,entries.take(100).joinToString("\n")).apply()
+        prefs.edit().putString(key,(if(key=="bookmarks"||key=="shortcuts")entries else entries.take(100)).joinToString("\n")).apply()
     }
 }
 

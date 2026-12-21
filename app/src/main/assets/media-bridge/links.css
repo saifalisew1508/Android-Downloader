@@ -1,0 +1,6 @@
+/* Keep history decisions inside Gecko. Never expose visited URLs as DOM attributes. */
+:root { --velox-link-blue: #075bd7; }
+@media (prefers-color-scheme: dark) { :root { --velox-link-blue: #81b8ff; } }
+a[href]:is(:active, :visited), a[href]:is(:active, :visited) :is(h2,h3,[role=heading]) {
+    color: var(--velox-link-blue) !important;
+}

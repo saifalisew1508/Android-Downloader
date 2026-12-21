@@ -50,6 +50,7 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
     var previewImage by mutableStateOf<android.graphics.Bitmap?>(null)
     var waitingForBridge=false
     var generation=0
+    var loadProgress by mutableIntStateOf(100)
     var captureVersion by mutableIntStateOf(0)
     var snapshotSerial=0L
     var scrolled=0
@@ -111,6 +112,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         if(settings.flag("private_start",false))newTab(privateMode=true)
         else if(urls.isNotEmpty()&&settings.flag("home_start",false))newTab()
         initializing=false
+        if(!current.privateMode)warmIcons(context.applicationContext,fileScope)
         controller.list().accept({addons.update(it.orEmpty())},{})
         // Start initial URLs once. A late extension must never reload a form or a POST.
         handler.postDelayed(startWaiting,1500)
@@ -173,6 +175,8 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 if(closed||sender.session!=tab.session||message !is JSONObject)return null
                 val page=validatedUrl(sender.url.orEmpty())?:return null
                 if(tab.url.isBlank())return null
+                if(message.optBoolean("preloadAllowed"))return GeckoResult.fromValue<Any>(
+                    !tab.privateMode && tab===tabs.getOrNull(selected) && page==tab.url && settings.flag("preload",true))
                 if(message.has("highlights")&&page==tab.url){tab.highlights=message.optString("highlights").take(1400);return null}
                 if(message.has("pageTitle")){
                     if(page.substringBefore("#")==tab.url.substringBefore("#") && message.optString("pageUrl").substringBefore("#")==page.substringBefore("#")){
@@ -223,16 +227,34 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         tab.surface=TabSurface.initial(url,fromWindow)
         tab.deferredLoad=initializing && tabs.isNotEmpty() && url.isNotBlank()
         tab.waitingForBridge=!fromWindow&&!bridgeReady&&url.isNotBlank()
+        if(!privateMode)session.historyDelegate=object:GeckoSession.HistoryDelegate{
+            override fun onVisited(session:GeckoSession,url:String,lastVisitedURL:String?,flags:Int):GeckoResult<Boolean>{
+                return GeckoResult.fromValue(settings.recordVisit(url) && (url==tab.url || url in settings.values("history")))
+            }
+            override fun getVisited(session:GeckoSession,urls:Array<out String>):GeckoResult<BooleanArray>{
+                val visited=if(settings.historyEnabled)settings.values("history").toHashSet() else emptySet<String>()
+                return GeckoResult.fromValue(BooleanArray(urls.size){urls[it] in visited})
+            }
+        }
         session.progressDelegate=object:GeckoSession.ProgressDelegate{
+            override fun onPageStart(session:GeckoSession,url:String){tab.loadProgress=4}
+            override fun onProgressChange(session:GeckoSession,progress:Int){
+                if(tab.loadProgress<100)tab.loadProgress=maxOf(tab.loadProgress,progress.coerceIn(1,100))
+            }
             override fun onPageStop(session:GeckoSession,success:Boolean){
+                tab.loadProgress=100
                 if(success && !privateMode)tab.captureVersion++
             }
         }
         session.scrollDelegate=object:GeckoSession.ScrollDelegate{
+            private val afterScroll=Runnable{if(!closed && tab===tabs.getOrNull(selected))tab.captureVersion++}
             override fun onScrollChanged(session:GeckoSession,scrollX:Int,scrollY:Int){
                 if(scrollY<30||scrollY<tab.scrolled-5)tab.hideToolbar=false
                 else if(scrollY>150&&scrollY>tab.scrolled+5)tab.hideToolbar=true
-                if(!privateMode && scrollY!=tab.scrolled)tab.captureVersion++
+                if(!privateMode && scrollY!=tab.scrolled && tab===tabs.getOrNull(selected)){
+                    handler.removeCallbacks(afterScroll)
+                    handler.postDelayed(afterScroll,350)
+                }
                 tab.scrolled=scrollY
             }
         }
@@ -249,7 +271,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 tab.surface=tab.surface.location(url)
                 if(url==null)return
                 val next=url.takeUnless{it.equals("about:blank",true)}.orEmpty()
-                if(tab.url!=next){tab.favicon=null;tab.pageTitle="";tab.pagePoster=null;tab.title="";tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
+                if(tab.url!=next){tab.favicon=null;tab.pageTitle="";tab.pagePoster=null;tab.title="";tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;if(tab.url.substringBefore('#')!=next.substringBefore('#'))tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
                 tab.url=next
                 if(next.isBlank())return
                 if(!privateMode&&settings.recordVisit(next))settings.save("history",listOf(next)+settings.values("history"))
@@ -298,7 +320,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         current.favicon=null;current.waitingForBridge=false;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.pageTitle="";current.pagePoster=null;current.title="";current.url=target;current.session.loadUri(target);persist()
     }
     fun home(){current.surface=TabSurface.HOME;current.waitingForBridge=false;current.title="";current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
-    fun reload(){if(current.waitingForBridge)return;current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
+    fun reload(){if(current.waitingForBridge)return;current.loadProgress=4;current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
     fun closeTab(index:Int){
         val old=tabs.getOrNull(index)?:return
         val active=current

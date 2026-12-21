@@ -32,6 +32,7 @@ jobs:
           gradle-version: '9.6.0'
       - run: node scripts/media-bridge.test.cjs
       - run: node scripts/sizes-test.cjs
+      - run: node scripts/preload.test.cjs
       - run: gradle :app:assembleDebug :app:testDebugUnitTest -PdeviceApks --no-daemon
       - if: github.event_name == 'workflow_dispatch'
         run: gradle :app:assembleDebugAndroidTest --no-daemon

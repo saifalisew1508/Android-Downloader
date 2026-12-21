@@ -16,26 +16,61 @@ import android.app.AlertDialog
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import coil.imageLoader
 
 private val addonArt=java.util.concurrent.ConcurrentHashMap<String,String>()
 
+private val recommendations=listOf("uBlock Origin" to "ublock-origin","Ghostery" to "ghostery","AdGuard AdBlocker" to "adguard-adblocker","Dark Reader" to "darkreader","Privacy Badger" to "privacy-badger17","Video Background Play Fix" to "video-background-play-fix","ClearURLs" to "clearurls","Decentraleyes" to "decentraleyes")
+private val installedArt=android.util.LruCache<String,android.graphics.Bitmap>(32)
+private fun WebExtension.artKey()=id+"@"+metaData?.version
+internal fun warmInstalled(ext:WebExtension,ready:(android.graphics.Bitmap)->Unit={}){
+    val key=ext.artKey()
+    installedArt.get(key)?.let{ready(it);return}
+    ext.metaData?.icon?.getBitmap(96)?.accept({image->
+        if(image!=null){installedArt.put(key,image);ready(image)}
+    },{})
+}
+private fun artwork(context:android.content.Context,slug:String):String?{
+    val cache=context.getSharedPreferences("addon_art",0)
+    addonArt[slug]?.let{return it}
+    val old=cache.getString(slug,null)
+    if(old!=null && System.currentTimeMillis()-cache.getLong("time_$slug",0)<604800000L){
+        addonArt[slug]=old
+        return old
+    }
+    return runCatching{
+        val connection=java.net.URL("https://addons.mozilla.org/api/v5/addons/addon/$slug/").openConnection()
+        connection.connectTimeout=5000
+        connection.readTimeout=5000
+        val json=connection.getInputStream().bufferedReader().use{it.readText()}
+        org.json.JSONObject(json).optString("icon_url").takeIf{it.startsWith("https://")}?.also{
+            addonArt[slug]=it
+            cache.edit().putString(slug,it).putLong("time_$slug",System.currentTimeMillis()).apply()
+        }
+    }.getOrNull()?:old
+}
+internal fun warmIcons(context:android.content.Context,scope:kotlinx.coroutines.CoroutineScope){
+    fun warm(url:String){context.imageLoader.enqueue(coil.request.ImageRequest.Builder(context).data(url).size(128).build())}
+    scope.launch{
+        kotlinx.coroutines.delay(500)
+        searchEngines.filterKeys{it!="Google"}.values.forEach{warm(providerArt(android.net.Uri.parse(it).host))}
+        recommendations.chunked(3).forEach{batch->
+            kotlinx.coroutines.coroutineScope{batch.forEach{(_,slug)->launch{artwork(context,slug)?.let{warm(it)}}}}
+        }
+    }
+}
+
 @Composable
 internal fun AddonIcon(extension:WebExtension?,slug:String?=null){
-    var bitmap by remember(extension){mutableStateOf<android.graphics.Bitmap?>(null)}
+    val context=LocalContext.current.applicationContext
+    var bitmap by remember(extension){mutableStateOf(extension?.let{installedArt.get(it.artKey())})}
     val size=Modifier.size(32.dp)
     LaunchedEffect(extension){
-        extension?.metaData?.icon?.getBitmap(96)?.accept({bitmap=it},{})
+        if(extension!=null && bitmap==null)warmInstalled(extension){bitmap=it}
     }
-    val url by produceState<String?>(null,slug){
-        if(slug!=null)value=addonArt[slug]?:withContext(Dispatchers.IO){
-            runCatching{
-                val connection=java.net.URL("https://addons.mozilla.org/api/v5/addons/addon/$slug/").openConnection()
-                connection.connectTimeout=5000
-                connection.readTimeout=5000
-                val json=connection.getInputStream().bufferedReader().use{it.readText()}
-                org.json.JSONObject(json).optString("icon_url").takeIf{it.startsWith("https://")}?.also{addonArt[slug]=it}
-            }.getOrNull()
-        }
+    val url by produceState<String?>(slug?.let{addonArt[it]},slug){
+        if(slug!=null && extension==null)value=withContext(Dispatchers.IO){artwork(context,slug)}
     }
     val image=bitmap
     when{
@@ -53,7 +88,7 @@ internal fun AddonIcon(extension:WebExtension?,slug:String?=null){
 fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
     val controller=browser.controller
     val context=LocalContext.current
-    var installed by remember{mutableStateOf<List<WebExtension>>(emptyList())}
+    var installed by remember{mutableStateOf(browser.addons.installedList)}
     var status by remember{mutableStateOf("Loading installed extensions…")}
     var busy by remember{mutableStateOf(false)}
     fun refresh(){
@@ -137,7 +172,7 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
             }
             if(browser.manageId.isBlank()){
             item{Text("Recommended",style=MaterialTheme.typography.titleLarge)}
-            items(listOf("uBlock Origin" to "ublock-origin","Ghostery" to "ghostery","AdGuard AdBlocker" to "adguard-adblocker","Dark Reader" to "darkreader","Privacy Badger" to "privacy-badger17","Video Background Play Fix" to "video-background-play-fix","ClearURLs" to "clearurls","Decentraleyes" to "decentraleyes")){(name,slug)->
+            items(recommendations){(name,slug)->
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){AddonIcon(installed.firstOrNull{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},slug);Text(name,Modifier.weight(1f));IconButton(enabled=!busy&&installed.none{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},onClick={install("https://addons.mozilla.org/firefox/downloads/latest/"+slug+"/latest.xpi")}){Icon(Icons.Default.Add,"Install "+name)}}
             }
             item{

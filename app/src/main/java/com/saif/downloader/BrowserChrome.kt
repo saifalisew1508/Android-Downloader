@@ -39,6 +39,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoSessionSettings
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 
 internal val searchEngines=linkedMapOf(
     "Google" to "https://www.google.com/search?q=",
@@ -62,7 +65,8 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     val dark=colors.background.luminance()<0.45f
     val context=LocalContext.current
     val focus=LocalFocusManager.current
-    var address by remember(tab){mutableStateOf(tab.url)}
+    var field by remember(tab){mutableStateOf(TextFieldValue(tab.url))}
+    val address=field.text
     val searchEngines=settings.providers()
     var engine by remember(tab){mutableStateOf(settings.defaultEngine(tab.privateMode))}
     var expanded by remember{mutableStateOf(false)}
@@ -86,26 +90,26 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         else->colors.background
     }
     var editing by remember(tab){mutableStateOf(false)}
-    LaunchedEffect(tab,tab.url,editing){if(!editing)address=tab.url}
+    LaunchedEffect(tab,tab.url,editing){if(!editing)field=TextFieldValue(tab.url)}
     LaunchedEffect(browser.focusAddress){if(browser.focusAddress&&dialog.isNotEmpty())open("")}
     val allowPreview=settings.flag("previews",true) && !home && !tab.privateMode
     var reveal by remember(tab,dialog){mutableStateOf(false)}
     LaunchedEffect(tab,view,tab.url,tab.captureVersion,allowPreview,dialog=="Tabs"){
         if(dialog=="Tabs")return@LaunchedEffect
         if(!allowPreview)return@LaunchedEffect
-        kotlinx.coroutines.delay(550)
+        kotlinx.coroutines.delay(260)
         view?.let{takeTabPreview(it,tab,browser)}
         if(tab.previewImage==null){
-            kotlinx.coroutines.delay(1400)
+            kotlinx.coroutines.delay(850)
             view?.let{takeTabPreview(it,tab,browser)}
         }
     }
     LaunchedEffect(tab,dialog){
         if(dialog=="Tabs"){
             editing=false
-            if(allowPreview && view!=null){
+            if(allowPreview && view!=null && tab.previewImage==null){
                 view?.let{takeTabPreview(it,tab,browser){reveal=true}}
-                kotlinx.coroutines.delay(180)
+                kotlinx.coroutines.delay(240)
             }
             reveal=true
         }
@@ -120,12 +124,15 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     val hidden=!home&&!editing&&tab.hideToolbar&&settings.flag("hideBar",false)
     val shortcut=settings.choice("actionBar","New tab")
     val group=browser.tabs.filter{it.privateMode==tab.privateMode}
-    fun select(target:GeckoTab){focus.clearFocus();browser.activate(target)}
+    fun select(target:GeckoTab){
+        if(allowPreview)view?.let{takeTabPreview(it,tab,browser)}
+        focus.clearFocus();browser.activate(target)
+    }
     fun share(){context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,tab.url),"Share"))}
     LaunchedEffect(browser.focusAddress,dialog){
         if(browser.focusAddress&&dialog.isEmpty()){tab.hideToolbar=false;withFrameNanos{};requester.requestFocus();keyboard?.show();browser.focusAddress=false}
     }
-    BackHandler(editing){focus.clearFocus();address=tab.url}
+    BackHandler(editing){focus.clearFocus();field=TextFieldValue(tab.url)}
     if(!home&&dialog.isEmpty()&&settings.flag("shake",false))ShakeSummary{open("Summary")}
     PageTools(browser,settings,dialog){open("")}
     if(dialog=="Summary")AlertDialog(onDismissRequest={open("")},title={Text("Page highlights")},text={
@@ -156,11 +163,11 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             }
         }
 
-        Row(Modifier.fillMaxWidth().then(swipe).padding(horizontal=9.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-            Box(Modifier.weight(1f).glassMotion().lens(28,if(dark)colors.surface else Color(0xffefedf1),.92f)){
+        Row(Modifier.fillMaxWidth().then(swipe).padding(start=6.dp,end=2.dp,top=3.dp,bottom=3.dp),verticalAlignment=Alignment.CenterVertically){
+            Box(Modifier.weight(1f).heightIn(max=maxOf(40.dp,with(LocalDensity.current){32.sp.toDp()})).glassMotion().lens(28,if(dark)colors.surface else Color(0xffefedf1),.92f)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Box{
-                        IconButton(onClick={expanded=true},modifier=Modifier.semantics{contentDescription="Search options"}){
+                        IconButton(onClick={expanded=true},modifier=Modifier.width(42.dp).semantics{contentDescription="Search options"}){
                             if(home)Row(verticalAlignment=Alignment.CenterVertically){ProviderIcon(engine,searchEngines[engine]);Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(14.dp))}
                             else Icon(Icons.Default.Search,null)
                         }
@@ -169,13 +176,16 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                             (searchEngines.keys.filter{it==settings.defaultEngine(tab.privateMode)||settings.flag("show_"+it,true)}+listOf("Bookmarks","Tabs","History","Search settings")).forEach{name->
                                 DropdownMenuItem(leadingIcon={if(name in searchEngines)ProviderIcon(name,searchEngines[name])else Icon(when(name){"Bookmarks"->Icons.Default.Star;"History"->Icons.Default.DateRange;"Tabs"->Icons.Default.List;else->Icons.Default.Settings},null)},text={Text(name)},onClick={
                                     expanded=false
-                                    if(name in searchEngines){engine=name;if(address==tab.url)address="";requester.requestFocus();keyboard?.show()}else open(name)
+                                    if(name in searchEngines){engine=name;if(address==tab.url)field=TextFieldValue("");requester.requestFocus();keyboard?.show()}else open(name)
                                 })
                             }
                         }
                     }
-                    BasicTextField(address,{address=it},modifier=Modifier.weight(1f).focusRequester(requester).onFocusChanged{editing=it.isFocused},singleLine=true,
-                        textStyle=MaterialTheme.typography.bodyLarge.copy(color=colors.onSurface),
+                    BasicTextField(field,{field=it},modifier=Modifier.weight(1f).focusRequester(requester).onFocusChanged{
+                        if(it.isFocused && !editing && address==tab.url)field=field.copy(selection=androidx.compose.ui.text.TextRange(0,address.length))
+                        editing=it.isFocused
+                    },singleLine=true,
+                        textStyle=MaterialTheme.typography.bodyLarge.copy(color=if(editing&&address==tab.url)Color(if(dark)0xff87bdff else 0xff125ecc)else colors.onSurface),
                         cursorBrush=SolidColor(colors.primary),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),
                         keyboardActions=KeyboardActions(onGo={go(address)}),
                         decorationBox={inner->Box{if(address.isEmpty())Text(if(engine=="Google")"Search" else engine,color=colors.onSurfaceVariant,maxLines=1);inner()}})
@@ -196,7 +206,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 }
             }
             val tint=if(tab.privateMode)Color.White else colors.onBackground
-            if(!home&&shortcut!="None")IconButton(onClick={
+            if(!home&&shortcut!="None")IconButton(modifier=Modifier.width(40.dp),onClick={
                 when(shortcut){
                     "Share"->share()
                     "Add bookmark"->{settings.save("bookmarks",listOf(tab.url)+settings.values("bookmarks"));android.widget.Toast.makeText(context,"Bookmarked",0).show()}
@@ -217,10 +227,10 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             },shortcut,tint=tint)}
             IconButton(onClick={
                 open("Tabs")
-            },modifier=Modifier.semantics{contentDescription="Tabs"}){
+            },modifier=Modifier.width(42.dp).semantics{contentDescription="Tabs"}){
                 Text(browser.tabs.count{it.privateMode==tab.privateMode}.toString(),Modifier.border(1.8.dp,tint,RoundedCornerShape(6.dp)).padding(horizontal=7.dp),color=tint,style=MaterialTheme.typography.labelLarge)
             }
-            IconButton(onClick={open("Menu")}){Icon(Icons.Default.MoreVert,"Browser menu",tint=tint)}
+            IconButton(modifier=Modifier.width(36.dp),onClick={open("Menu")}){Icon(Icons.Default.MoreVert,"Browser menu",tint=tint)}
         }
     }
     @Composable fun results(){
@@ -287,7 +297,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                         v.importantForAutofill=if(fill)android.view.View.IMPORTANT_FOR_AUTOFILL_YES else android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                     },
                     onRelease={it.leaveToolbar={};it.beforeSwitch();it.releaseSession();if(view===it)view=null})
-                if(tab.url.isBlank())LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+                PageProgress(tab,Modifier.align(Alignment.TopCenter))
                 if(tab.sources.isNotEmpty()&&settings.flag("floating",true))MediaHandle(tab.sources.size){open("Find media")}
             }
         }
@@ -323,11 +333,29 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
 }
 
 @Composable
+private fun PageProgress(tab:GeckoTab,modifier:Modifier){
+    val progress=tab.loadProgress
+    if(progress<100){
+        val value=androidx.compose.animation.core.animateFloatAsState(progress/100f,label="Page load")
+        Canvas(modifier.fillMaxWidth().height(3.dp)){
+            drawRect(Color(0xff368aff),size=size.copy(width=size.width*value.value))
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,open:(String)->Unit){
     val privateMode=browser.current.privateMode
     val ink=if(privateMode)Color.White else MaterialTheme.colorScheme.onBackground
     var shortcuts by remember{mutableStateOf(settings.values("shortcuts"))}
-    val sites=shortcuts.ifEmpty{listOf("https://www.google.com","https://www.ptinews.com","https://mausam.imd.gov.in","https://www.irctc.co.in","https://www.cricbuzz.com","https://www.vegrecipesofindia.com")}
+    val sites=shortcuts
+    var remove by remember{mutableStateOf<String?>(null)}
+    remove?.let{url->
+        AlertDialog(onDismissRequest={remove=null},title={Text("Remove shortcut?")},text={Text(url)},
+            confirmButton={TextButton(onClick={shortcuts=shortcuts-url;settings.save("shortcuts",shortcuts);remove=null}){Text("Remove")}},
+            dismissButton={TextButton(onClick={remove=null}){Text("Cancel")}})
+    }
     var input by remember{mutableStateOf("")}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),horizontalAlignment=Alignment.CenterHorizontally){
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
@@ -347,13 +375,16 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
                         val domain=Uri.parse(url).host.orEmpty().removePrefix("www.")
                         val label=when(domain){
                             ""->"Add shortcut"
+                            "hdhub4u.eat"->"HDHub4u"
+                            "vegamovies.is"->"VegaMovies"
+                            "toonworld4all.me"->"ToonWorld4All"
                             "mausam.imd.gov.in"->"IMD"
                             "ptinews.com"->"PTI"
                             "irctc.co.in"->"IRCTC"
                             "vegrecipesofindia.com"->"Veg Recipes"
                             else->domain.substringBefore('.').replaceFirstChar{it.uppercase()}
                         }
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable{if(url.isEmpty())open("Add shortcut")else browser.navigate(url)}.padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).combinedClickable(onLongClickLabel="Remove shortcut",onLongClick=if(url.isEmpty())null else ({remove=url}),onClick={if(url.isEmpty())open("Add shortcut")else browser.navigate(url)}).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
                             Box(Modifier.size(62.dp).glassMotion().lens(31,MaterialTheme.colorScheme.surface,.94f),contentAlignment=Alignment.Center){
                                 if(url.isBlank())Icon(Icons.Default.Add,null,tint=MaterialTheme.colorScheme.onSurface)
                                 else if(label=="Google")ProviderIcon("Google")
@@ -380,8 +411,9 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
             }
         }
     }
+    val candidate=if("://" in input)input.trim() else "https://"+input.trim()
     if(dialog=="Add shortcut")AlertDialog(onDismissRequest={open("")},title={Text("Add shortcut")},text={OutlinedTextField(input,{input=it},singleLine=true,label={Text("Website URL")})},confirmButton={
-        TextButton(onClick={shortcuts=(listOf(input.trim())+sites).distinct().take(16);settings.save("shortcuts",shortcuts);input="";open("")},enabled=validatedUrl(input)!=null){Text("Add")}
+        TextButton(onClick={shortcuts=(listOf(candidate)+sites).distinct();settings.save("shortcuts",shortcuts);input="";open("")},enabled=validatedUrl(candidate)!=null){Text("Add")}
     },dismissButton={TextButton(onClick={open("")}){Text("Cancel")}})
 }
 
@@ -634,18 +666,24 @@ private fun takeTabPreview(view:GeckoView,tab:GeckoTab,browser:GeckoBrowser,done
     val serial=++tab.snapshotSerial
     runCatching{
         view.capturePixels().accept({frame->
-            try{
-                if(frame!=null && tab in browser.tabs && tab.url==url && generation==tab.generation &&
-                    serial==tab.snapshotSerial && view.session===tab.session && frame.width>1){
-                    val h=minOf(frame.height,frame.width)
-                    val thumb=android.graphics.Bitmap.createBitmap(320,(320L*h/frame.width).toInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
-                    android.graphics.Canvas(thumb).drawBitmap(frame,android.graphics.Rect(0,0,frame.width,h),
-                        android.graphics.Rect(0,0,thumb.width,thumb.height),android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-                    val first=thumb.getPixel(0,0)
-                    if((0 until thumb.height step 6).any{y->(0 until thumb.width step 6).any{x->thumb.getPixel(x,y)!=first}})tab.previewImage=thumb
+            if(frame==null || frame.width<2 || frame.height<2){done();return@accept}
+            browser.fileScope.launch{
+                val thumb=runCatching{
+                    val source=if(android.os.Build.VERSION.SDK_INT>=26 && frame.config==android.graphics.Bitmap.Config.HARDWARE)
+                        frame.copy(android.graphics.Bitmap.Config.ARGB_8888,false)?:return@runCatching null else frame
+                    val h=minOf(source.height,source.width)
+                    val result=android.graphics.Bitmap.createBitmap(320,(320L*h/source.width).toInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(result).drawBitmap(source,android.graphics.Rect(0,0,source.width,h),
+                        android.graphics.Rect(0,0,result.width,result.height),android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                    val first=result.getPixel(0,0)
+                    result.takeIf{(0 until result.height step 6).any{y->(0 until result.width step 6).any{x->result.getPixel(x,y)!=first}}}
+                }.getOrNull()
+                withContext(Dispatchers.Main){
+                    if(thumb!=null && tab in browser.tabs && tab.url==url && generation==tab.generation &&
+                        serial==tab.snapshotSerial)tab.previewImage=thumb
+                    done()
                 }
-            }catch(_:RuntimeException){ /* Keep the last useful frame during surface replacement. */ }
-            finally{done()}
+            }
         },{done()})
     }.onFailure{done()}
 }

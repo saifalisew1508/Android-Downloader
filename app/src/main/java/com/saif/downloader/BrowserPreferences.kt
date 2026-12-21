@@ -167,6 +167,8 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         Text("Choose how many sources the browser verifies at once. All results stay available.",Modifier.padding(horizontal=18.dp))
                         options("parallel",listOf("1","2","3","4"),"3")
                         toggle("Show tab previews","previews",true)
+                        toggle("Preload pages","preload",true)
+                        Text("Allow up to two nearby article links to load early on the same HTTPS site. Uses extra data. Excludes private tabs. Applies on the next page.",Modifier.padding(horizontal=18.dp))
                     }
                     "Default search engine"->{
                         var normal by remember{mutableStateOf(settings.defaultEngine())}

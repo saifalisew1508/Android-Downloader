@@ -36,6 +36,13 @@ final class Browser: UIViewController, WKNavigationDelegate, WKUIDelegate, UITex
     var index = 0
     var current: Page { pages[index] }
     let bar = UITextField()
+    private let progressLine = UIProgressView(progressViewStyle: .bar)
+    private var progressObserver: NSKeyValueObservation?
+    private var loadingObserver: NSKeyValueObservation?
+    private func updateProgress() {
+        progressLine.isHidden = !current.web.isLoading || current.web.estimatedProgress >= 1
+        progressLine.progress = max(0.04, Float(current.web.estimatedProgress))
+    }
     let files = Files()
     let tabs = UIBarButtonItem()
     let downloads = UIBarButtonItem()
@@ -50,7 +57,7 @@ final class Browser: UIViewController, WKNavigationDelegate, WKUIDelegate, UITex
         bar.returnKeyType = .go
         bar.keyboardType = .webSearch
         bar.clearButtonMode = .whileEditing
-        bar.frame = CGRect(x: 0,y: 0,width: 650,height: 38)
+        bar.frame = CGRect(x: 0,y: 0,width: 700,height: 34)
         bar.delegate = self
         navigationItem.titleView = bar
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName:"arrow.clockwise"),style:.plain,target:self,action:#selector(refreshPage))
@@ -72,6 +79,10 @@ final class Browser: UIViewController, WKNavigationDelegate, WKUIDelegate, UITex
         welcome.textAlignment = .center
         welcome.textColor = view.tintColor
         view.addSubview(welcome)
+        progressLine.progressTintColor = .systemBlue
+        progressLine.trackTintColor = .clear
+        progressLine.isUserInteractionEnabled = false
+        view.addSubview(progressLine)
         files.changed = { [weak self] count in
             self?.downloads.image = UIImage(systemName:count > 0 ? "arrow.down.circle.fill" : "arrow.down.circle")
         }
@@ -81,10 +92,17 @@ final class Browser: UIViewController, WKNavigationDelegate, WKUIDelegate, UITex
         super.viewDidLayoutSubviews()
         welcome.frame = view.bounds
         current.web.frame = view.safeAreaLayoutGuide.layoutFrame
+        progressLine.frame = CGRect(x: current.web.frame.minX, y: current.web.frame.minY, width: current.web.frame.width, height: 2)
     }
     func display() {
         for p in pages where p !== current { p.web.removeFromSuperview() }
         let web = current.web
+        progressObserver = web.observe(\.estimatedProgress, options: [.initial, .new]) { [weak self] _,_ in
+            DispatchQueue.main.async { self?.updateProgress() }
+        }
+        loadingObserver = web.observe(\.isLoading, options: [.new]) { [weak self] _,_ in
+            DispatchQueue.main.async { self?.updateProgress() }
+        }
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
