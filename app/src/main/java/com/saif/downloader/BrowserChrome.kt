@@ -57,7 +57,7 @@ internal val searchEngines=linkedMapOf(
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:String,open:(String)->Unit){
     val tab=browser.current
-    val home=tab.url.isBlank()
+    val home=tab.surface==TabSurface.HOME
     val colors=MaterialTheme.colorScheme
     val dark=colors.background.luminance()<0.45f
     val context=LocalContext.current
@@ -287,6 +287,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                         v.importantForAutofill=if(fill)android.view.View.IMPORTANT_FOR_AUTOFILL_YES else android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
                     },
                     onRelease={it.leaveToolbar={};it.beforeSwitch();it.releaseSession();if(view===it)view=null})
+                if(tab.url.isBlank())LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
                 if(tab.sources.isNotEmpty()&&settings.flag("floating",true))MediaHandle(tab.sources.size){open("Find media")}
             }
         }
@@ -456,7 +457,7 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 val domain=Uri.parse(item.url).host.orEmpty().removePrefix("www.")
                                 Column(Modifier.weight(1f).padding(start=12.dp,top=7.dp,bottom=7.dp)){
-                                    Text(item.title.ifBlank{item.pageTitle.ifBlank{domain.ifBlank{"New tab"}}},maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                                    Text(item.title.ifBlank{item.pageTitle.ifBlank{domain.ifBlank{if(item.surface==TabSurface.HOME)"New tab" else "Opening page…"}}},maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
                                     if(domain.isNotBlank())Text(domain,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                                 }
                                 IconButton(onClick={browser.closeTab(browser.tabs.indexOf(item))}){Icon(Icons.Default.Close,"Close tab",Modifier.size(18.dp))}
@@ -465,7 +466,8 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
                                 val image=item.previewImage
                                 if(image!=null&&previews&&!privateMode)Image(image.asImageBitmap(),"Page preview",Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alignment=Alignment.TopCenter)
                                 else if(privateMode)Icon(Icons.Default.Lock,"Private tab")
-                                else if(item.url.isBlank())coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                                else if(item.surface==TabSurface.HOME)coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+                                else if(item.url.isBlank())Text("Opening page…")
                                 else {
                                     val uri=Uri.parse(item.url)
                                     val site=uri.host.orEmpty().removePrefix("www.")

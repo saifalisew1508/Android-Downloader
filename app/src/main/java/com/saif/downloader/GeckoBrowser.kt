@@ -38,6 +38,7 @@ internal object GeckoHost {
 }
 
 class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean){
+    internal var surface by mutableStateOf(TabSurface.initial(initial,false))
     val previewKey=java.util.UUID.randomUUID().toString()
     var url by mutableStateOf(initial)
     var title by mutableStateOf("")
@@ -219,6 +220,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val session=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(privateMode).build())
         session.settings.setUseTrackingProtection(settings.choice("protection","Standard")!="Off")
         val tab=GeckoTab(session,url,privateMode)
+        tab.surface=TabSurface.initial(url,fromWindow)
         tab.deferredLoad=initializing && tabs.isNotEmpty() && url.isNotBlank()
         tab.waitingForBridge=!fromWindow&&!bridgeReady&&url.isNotBlank()
         session.progressDelegate=object:GeckoSession.ProgressDelegate{
@@ -244,9 +246,12 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             }
             override fun onLocationChange(session:GeckoSession,url:String?,perms:MutableList<GeckoSession.PermissionDelegate.ContentPermission>,hasUserGesture:Boolean){
                 if(closed||tab !in tabs||tab.waitingForBridge)return
-                val next=url?.takeUnless{it=="about:blank"}.orEmpty()
+                tab.surface=tab.surface.location(url)
+                if(url==null)return
+                val next=url.takeUnless{it.equals("about:blank",true)}.orEmpty()
                 if(tab.url!=next){tab.favicon=null;tab.pageTitle="";tab.pagePoster=null;tab.title="";tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
                 tab.url=next
+                if(next.isBlank())return
                 if(!privateMode&&settings.recordVisit(next))settings.save("history",listOf(next)+settings.values("history"))
                 persist()
             }
@@ -289,9 +294,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val input=value.trim();if(input.isEmpty())return
         val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: settings.searchUrl(engine,input)
         if(!current.privateMode&&settings.searchHistory&&target==settings.searchUrl(engine,input))settings.save("searches",listOf(input)+settings.values("searches"))
+        current.surface=TabSurface.WEB
         current.favicon=null;current.waitingForBridge=false;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.pageTitle="";current.pagePoster=null;current.title="";current.url=target;current.session.loadUri(target);persist()
     }
-    fun home(){current.waitingForBridge=false;current.title="";current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
+    fun home(){current.surface=TabSurface.HOME;current.waitingForBridge=false;current.title="";current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
     fun reload(){if(current.waitingForBridge)return;current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
     fun closeTab(index:Int){
         val old=tabs.getOrNull(index)?:return
@@ -366,7 +372,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             }
         }finally{busy=false}
     }
-    BackHandler(tab.url.isNotBlank()){if(tab.back)tab.session.goBack()else browser.home()}
+    BackHandler(tab.surface==TabSurface.WEB){if(tab.back)tab.session.goBack()else browser.home()}
     if(dialog=="History"||dialog=="Bookmarks"){
         LibraryScreen(browser,settings,dialog){dialog=""}
         return
