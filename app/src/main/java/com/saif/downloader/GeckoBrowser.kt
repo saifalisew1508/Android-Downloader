@@ -274,7 +274,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     val item=array.optJSONObject(i)?:continue
                     val link=validatedUrl(item.optString("url"))?:continue
                     if(AdBlock.blocked(link,AdBlock.host(tab.url),settings))continue
-                    val type=if(item.optString("type")=="Image")"Image" else if(item.optString("type")=="HLS"||mediaSuffix(link)=="m3u8")"HLS" else if(mediaSuffix(link)=="mpd")"DASH" else "Video"
+                    val type=if(item.optString("type")=="Image")"Image" else if(item.optString("type")=="HLS"||mediaSuffix(link)=="m3u8")"HLS" else if(item.optString("type")=="DASH"||mediaSuffix(link)=="mpd")"DASH" else "Video"
                     val height=normalizedHeight(item.optInt("height").takeIf{it>0})
                     val width=item.optInt("width").takeIf{it>0}
                     val secs=item.optDouble("duration").takeIf{it.isFinite()&&it>0}
@@ -487,7 +487,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
     val slots=tab.slots
     val secondsNow=tab.playerSeconds
     val sources=if(dialog=="Media")tab.sources.values.filter{
-        !tab.feedMode || slots.isEmpty() || it.url in slots || (tab.missingCurrent && it.kind in listOf("HLS","Video"))
+        !tab.feedMode || slots.isEmpty() || it.url in slots || (tab.missingCurrent && it.kind in listOf("HLS","DASH","Video"))
     } else emptyList()
     fun ordered(items:Collection<MediaLinkResult>):List<MediaLinkResult>{
         val grouped=groupSources(items)
@@ -496,7 +496,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             when{
                 slots[it.url]==0 -> 0
                 tab.missingCurrent && it.published && it.verified -> 1
-                tab.missingCurrent && it.verified && it.kind=="HLS" && it.variants.isNotEmpty() &&
+                tab.missingCurrent && it.verified && it.kind in listOf("HLS","DASH") && it.variants.isNotEmpty() &&
                     secondsNow!=null && it.duration!=null && kotlin.math.abs(it.duration-secondsNow)<1.5 -> 2
                 else -> 3+(slots[it.url]?.let{slot->slotOrder[slot]}?:5)
             }
@@ -593,11 +593,13 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
     }
     if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""},containerColor=MaterialTheme.colorScheme.background,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
         Column(Modifier.fillMaxWidth().padding(16.dp)){
-            Text("Media",style=MaterialTheme.typography.headlineSmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(if(busy)"Checking media…"else if(results.isEmpty() && tab.videoPresent)"Player detected · no direct file or supported playlist found"else if(results.isEmpty())browser.bridgeStatus+". Play a video first."else "Player · ${results.count{it.playerFile}}    Verified · ${results.count{it.verified}}",Modifier.weight(1f))
+                Text(if(busy)"Checking media…" else if(results.isEmpty()) "Media" else "Media · ${results.size}",
+                    Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
                 if(!busy)TextButton(onClick={find(true)}){Text("Rescan")}
             }
+            if(!busy&&results.isEmpty()&&!tab.missingCurrent)
+                Text(if(tab.videoPresent)"No supported media source found." else "Play a video to check available files.")
             if(!busy&&results.isNotEmpty()&&results.none{it.verified||it.playerFile}){
                 if(results.any{it.failure?.contains("403")==true}){
                     Text("Access denied. Refresh the page and play the video again, or use the site’s Download button.",style=MaterialTheme.typography.bodySmall)
@@ -608,7 +610,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 if(tab.missingCurrent&&!busy&&results.isEmpty())item{Text("This player may use separate fragments or restricted media. Try the site’s download option.")}
-                items(results){item->
+                items(results,key={"${it.url}|${it.width}|${it.height}"}){item->
                     when(val slot=slots[item.url]){
                         null->if(item.published)Text("Current post",color=MaterialTheme.colorScheme.primary) else Unit
                         0->Text("Now playing",color=MaterialTheme.colorScheme.primary)
@@ -619,7 +621,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
                     val mismatch=item.inferred&&seconds!=null&&hint!=null&&kotlin.math.abs(seconds-hint)>maxOf(3.0,seconds*.02)
                     val display=when{
                         mismatch->item.copy(title=mediaFileTitle(item.url),thumbnail=null,thumbnailFrame=null)
-                        item.playback||item.inferred||item.playerFile->{
+                        item.playback||item.inferred||item.playerFile||item.kind in listOf("HLS","DASH")->{
                             val fallback=tab.pageTitle.ifBlank{tab.title}.trim().take(160)
                             val usable=fallback.isNotBlank()&&!fallback.startsWith("http",true)&&fallback!=mediaFileTitle(item.url)
                             val generic=item.title.isBlank()||item.title==mediaFileTitle(item.url)||item.title.lowercase() in listOf("player","video","video player")

@@ -25,13 +25,13 @@ console.log("Lengths, redirects, partial ranges, tab isolation, encoding and evi
 })();
 
 (async()=>{
- const checkMedia=["https://cdn.test/manifest","https://cdn.test/play","https://cdn.test/segment1.mp4","https://cdn.test/post"];
+ const checkMedia=["https://cdn.test/manifest","https://cdn.test/play","https://cdn.test/segment1.mp4","https://cdn.test/post","https://cdn.test/dash"];
  for(const [i,url] of checkMedia.entries()){
    handlers.headers({url,requestId:url,tabId:14,frameId:2,method:i===3?"POST":"GET",type:"xmlhttprequest",
-     statusCode:200,responseHeaders:[{name:"content-type",value:i?"video/mp4":"application/vnd.apple.mpegurl"}]});
+     statusCode:200,responseHeaders:[{name:"content-type",value:i===4?"application/dash+xml":i?"video/mp4":"application/vnd.apple.mpegurl"}]});
  }
  const query=(id,frameId)=>handlers.read({checkMedia},{tab:{id},frameId});
- assert.equal((await query(14,2)).map(x=>x.type).join(","),"HLS,Video");
+ assert.equal((await query(14,2)).map(x=>x.type).join(","),"HLS,Video,DASH");
  assert.equal((await query(14,3)).length,0);
  assert.equal((await query(7,2)).length,0);
  handlers.remove(14);

@@ -4,7 +4,7 @@
 
 Versioned GitHub downloads start with [0.24.0](releases/0.24.0.md). Select a release for a particular version. The Android APKs are test builds. The Play bundle filename records its signing status. GitHub publishing does not submit to a store.
 
-For a new release, increment versionCode and versionName in app/build.gradle.kts and add releases/VERSION.md for that version before merging to main. One successful main build publishes all platform artifacts and SHA-256 checksums together. Published versions are never overwritten.
+For a new release, increment versionCode and versionName in app/build.gradle.kts and add releases/VERSION.md for that version before merging to main. The Android and Windows jobs publish packages and SHA-256 checksums together. The iOS job attaches its packages and separate checksums after simulator testing on the same commit. Published files are never overwritten.
 
 ## iOS preview
 

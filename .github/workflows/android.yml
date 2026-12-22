@@ -207,7 +207,7 @@ jobs:
           path: Velox-*-windows-x64.zip
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [build, play, ios, windows]
+    needs: [build, play, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -233,3 +233,36 @@ jobs:
           VELOX_STORE_PASSWORD: ${{ secrets.VELOX_STORE_PASSWORD }}
           VELOX_KEY_PASSWORD: ${{ secrets.VELOX_KEY_PASSWORD }}
         run: bash scripts/publish.sh
+  ios-release:
+    needs: [ios, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: velox-ios
+          path: ios-packages
+      - name: Attach tested iOS packages to the matching release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(awk -F'"' '/versionName =/{print $2;exit}' app/build.gradle.kts)
+          tag=v$version
+          if [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha') != "$GITHUB_SHA" ]]; then
+            echo "This version belongs to a different commit. Leaving it unchanged."
+            exit 0
+          fi
+          cd ios-packages
+          files=("Velox-$version-ios-unsigned.ipa" "Velox-$version-ios-simulator-arm64.zip")
+          sha256sum "${files[@]}" > SHA256SUMS-ios.txt
+          existing=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          for file in "${files[@]}" SHA256SUMS-ios.txt; do
+            if ! grep -Fxq "$file" <<<"$existing"; then
+              gh release upload "$tag" "$file"
+            fi
+          done

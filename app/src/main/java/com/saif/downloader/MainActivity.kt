@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(Unit){onDispose{if(gecko.isInitialized())gecko.value.close()}}
             val appScope=rememberCoroutineScope()
             fun queue(link:String,title:String?=null,request:MediaRequestContext=MediaRequestContext(),direct:MediaLinkResult?=null){
-                if(title==null&&direct?.playerFile!=true&&mediaSuffix(link)!="m3u8"&&offerManager(link))return
+                if(title==null&&direct?.playerFile!=true&&mediaSuffix(link) !in setOf("m3u8","mpd")&&offerManager(link))return
                 appScope.launch {
                     val tab=if(geckoEnabled)gecko.value.current else null
                     val source=tab?.url?:browser.url
@@ -271,7 +271,7 @@ class MainActivity : ComponentActivity() {
             if(socialPage(value.trim())){
                 externalPage=value.trim();url="";showNew=false;return
             }
-            if(streamTitle==null&&mediaSuffix(value)!="m3u8"&&offerManager(value))return
+            if(streamTitle==null&&mediaSuffix(value) !in setOf("m3u8","mpd")&&offerManager(value))return
             submitting = true
             scope.launch {
                 try {

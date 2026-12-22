@@ -38,12 +38,16 @@ internal object PlayerFiles {
             currentCoroutineContext().ensureActive()
             error("Could not connect to the video server")
         }
-        if(response.statusCode!=200){
+        if(response.statusCode!=200 && response.statusCode!=206){
             response.discardBody()
             throw MediaHttpException(response.statusCode)
         }
         fun header(name:String)=response.headers.entries.firstOrNull{it.key.equals(name,true)}?.value
-        val expected=if(header("Content-Encoding").orEmpty().let{it.isBlank()||it=="identity"})header("Content-Length")?.toLongOrNull() else null
+        val expected=if(response.statusCode==206){
+            val full=fullFileRange(header("Content-Range"))
+            if(full==null){response.discardBody();error("Only a partial video was returned")}
+            full
+        }else if(header("Content-Encoding").orEmpty().let{it.isBlank()||it=="identity"})header("Content-Length")?.toLongOrNull() else null
         val resolver=context.contentResolver
         val location=record.getString("location")
         BufferedInputStream(checkNotNull(response.body){"Empty response"},65536).use{input->

@@ -1,7 +1,5 @@
 package com.saif.downloader
 
-import android.util.Xml
-import org.xmlpull.v1.XmlPullParser
 import java.net.HttpURLConnection
 import java.net.URL
 import java.io.ByteArrayOutputStream
@@ -48,7 +46,7 @@ object MediaProbe {
     }
     private fun detectSignature(bytes:ByteArray,count:Int):String? {
         if(count<=0)return null
-        val prefix=String(bytes,0,count.coerceAtMost(128),Charsets.US_ASCII).trimStart()
+        val prefix=String(bytes,0,count.coerceAtMost(1024),Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
         if(prefix.startsWith("#EXTM3U"))return "application/vnd.apple.mpegurl"
         if(prefix.startsWith("<MPD")||prefix.startsWith("<?xml")&&prefix.contains("<MPD"))return "application/dash+xml"
         if(prefix.startsWith("<html",true)||prefix.startsWith("<!doctype",true))return "text/html"
@@ -100,14 +98,15 @@ object MediaProbe {
                 if(n==0)return fail("Empty media response")
                 val signature=detectSignature(data,n)
                 if(signature=="text/html"||type?.startsWith("text/html",true)==true)return fail("Source returned HTML instead of video")
-                val mime=signature?:type
+                val mime=if(signature=="video/mp4" && type=="audio/mp4")type else signature?:type
                 val mp4=if(mime=="video/mp4"||mime=="audio/mp4"||mediaSuffix(item.url)=="mp4")readMp4Header(data,n) else null
                 if(mp4?.fragment==true)return fail("Media segment or initialization data, not a standalone file")
                 if(type?.startsWith("application/json",true)==true)return fail("Source returned JSON instead of media")
                 if(!item.playback&&mime=="video/mp4"&&signature!="video/mp4"&&mp4?.duration==null)
                     return fail("No standalone MP4 header")
                 val kind=mimeKind(mime)?:return fail("Response is not a recognized media file")
-                val size=if(c.responseCode==206)lengthFromRange(c.getHeaderField("Content-Range"))else c.contentLengthLong.takeIf{it>0}
+                val size=if(c.responseCode==206)fullFileRange(c.getHeaderField("Content-Range")) else c.contentLengthLong.takeIf{it>0}
+                if(size!=null && n<prefixLimit && n.toLong()!=size)return fail("Incomplete media response")
                 if(kind in listOf("HLS","DASH")){
                     if(n>LIMIT || (size?:0L)>LIMIT)return fail("Playlist too large")
                     if(size==n.toLong() || (c.responseCode==200 && n<prefixLimit))
@@ -115,7 +114,7 @@ object MediaProbe {
                 }
                 result=item.copy(kind=kind,mime=mime,bytes=size,
                     duration=item.duration?:mp4?.duration,width=item.width?:mp4?.width,height=item.height?:mp4?.height,
-                    verified=kind in listOf("Video","Audio")||(kind=="Image"&&item.kind=="Image"),finalUrl=c.url.toString(),failure=null)
+                    variants=emptyList(),verified=kind in listOf("Video","Audio")||(kind=="Image"&&item.kind=="Image"),finalUrl=c.url.toString(),failure=null)
             }finally{c.disconnect()}
             if(item.request.directPair){
                 val track=item.request.audioTrack?:return fail("Missing audio track")
@@ -134,14 +133,15 @@ object MediaProbe {
             }
             if(result.kind in listOf("HLS","DASH")){
                 val raw=document?.let{it to (result.finalUrl?:result.url)}?:manifest(result.finalUrl?:result.url,item.request)
-                val meta=raw?.let{(text,base)->if(result.kind=="HLS")parseHls(text,base)else parseDash(text,base)}
+                val meta=raw?.let{(text,base)->if(result.kind=="HLS")parseHls(text.removePrefix("\uFEFF"),base)else DashDocument(text.removePrefix("\uFEFF"),base).info}
                     ?:return result.copy(bytes=null,verified=false,failure="Manifest could not be validated")
                 var duration=meta.duration?:item.duration
                 var protectedStream=meta.isProtected
                 var live=meta.live
                 if(result.kind=="HLS"&&meta.variants.isNotEmpty()&&!protectedStream){
                     var denied:MediaHttpException?=null
-                    val candidates=meta.variants.mapNotNull{it.url}.distinct()
+                    val candidates=meta.variants.filterNot{it.audioMissing}.mapNotNull{it.url}.distinct()
+                    if(candidates.isEmpty())return fail("No matching audio group in this playlist")
                     val rejected=mutableSetOf<String>()
                     val child=candidates.take(4).firstNotNullOfOrNull{url->
                         val parsed=try{manifest(url,item.request)?.let{parseHls(it.first,it.second)}}catch(e:MediaHttpException){denied=e;null}
@@ -162,28 +162,5 @@ object MediaProbe {
             }
             result
         }catch(e:Exception){fail(mediaConnectionFailure(e))}
-    }
-    private fun parseDash(text:String,base:String):MediaLinkResult? {
-        val parser=Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false)
-        parser.setInput(text.reader())
-        var duration:Double?=null;var live=false;var isProtected=false;var valid=false
-        val variants=mutableListOf<MediaVariant>()
-        var event=parser.eventType
-        while(event!=XmlPullParser.END_DOCUMENT) {
-            if(event==XmlPullParser.START_TAG){
-                when(parser.name.substringAfter(':')){
-                    "MPD"->{valid=true;duration=isoDuration(parser.getAttributeValue(null,"mediaPresentationDuration"));live=parser.getAttributeValue(null,"type")=="dynamic"}
-                    "ContentProtection"->isProtected=true
-                    "Representation"->{
-                        val h=parser.getAttributeValue(null,"height")
-                        val bw=parser.getAttributeValue(null,"bandwidth")?.toLongOrNull()
-                        if(h!=null)variants+=MediaVariant(h+"p",bw)
-                    }
-                }
-            }
-            event=parser.next()
-        }
-        return if(valid)MediaLinkResult(base,"DASH",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true)else null
     }
 }

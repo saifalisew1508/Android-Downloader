@@ -29,7 +29,7 @@ import java.net.URL
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
-/** An independent, deliberately bounded downloader for clear VOD HLS playlists. */
+/** Bounded transfers for direct files and clear on-demand HLS and DASH tracks. */
 // A live response may be single-use. Suspend reads without replaying its URL.
 internal object LiveTransfers {
     data class Links(val link:String, val page:String?, val poster:String?=null, val frame:String?=null)
@@ -79,7 +79,7 @@ class StreamStore(private val context: Context) {
         val id=synchronized(lock){var id=-System.currentTimeMillis();while(get(id)!=null)id--;id}
         val request=work(id)
         put(id,JSONObject().put("url",url).put("title",safeFileName(title.ifBlank{"Video"}))
-            .put("audioTrack",headers.audioTrack).put("directPair",headers.directPair)
+            .put("dashKey",headers.dashKey).put("audioTrack",headers.audioTrack).put("directPair",headers.directPair)
             .put("location",AppSettings(context).destination()).put("referer",headers.referer).put("userAgent",headers.userAgent).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
         WorkManager.getInstance(context).enqueue(request)
         return id
@@ -320,7 +320,7 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
         }finally{c.disconnect()}
     }
     // Never pass a remote playlist or a server-controlled filename to FFmpeg.
-    private suspend fun pairToMp4(folder:File,video:ClearPlaylist,audio:ClearPlaylist,direct:Boolean):File{
+    private suspend fun muxMp4(folder:File,video:ClearPlaylist,audio:ClearPlaylist?,direct:Boolean):File{
         folder.deleteRecursively()
         check(folder.mkdirs()){"Cannot create track cache"}
         store.update(id){it.put("paired",true).put("bytes",0)}
@@ -343,22 +343,29 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             return file
         }
         val picture=track("Video",video)
-        val sound=track("Audio",audio)
+        val sound=audio?.let{track("Audio",it)}
         LiveTransfers.beforeRead(id)
         coroutineContext.ensureActive()
         store.update(id){it.put("detail","Combining video and audio")}
         val output=File(folder,"joined.mp4")
         val formats=if(direct)"mov" else "mov,mpegts,aac,mp3,ac3,eac3"
         val inputs=arrayOf("-protocol_whitelist","file","-format_whitelist",formats)
-        val session=com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(arrayOf(
-            "-v","error","-nostdin","-y",*inputs,"-i",picture.absolutePath,
-            *inputs,"-i",sound.absolutePath,"-map","0:v:0","-map","1:a:0",
-            "-c","copy","-movflags","+faststart","-f","mp4",output.absolutePath))
-        check(com.arthenica.ffmpegkit.ReturnCode.isSuccess(session.returnCode)&&output.length()>0){
+        val extra=if(sound==null)emptyArray<String>() else arrayOf(*inputs,"-i",sound.absolutePath)
+        val audioMap=if(sound==null)"0:a:0?" else "1:a:0"
+        fun mux(codec:String):Boolean{
+            val session=com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(arrayOf(
+                "-v","error","-nostdin","-y",*inputs,"-i",picture.absolutePath,
+                *extra,"-map","0:v:0","-map",audioMap,"-c:v","copy","-c:a",codec,
+                "-movflags","+faststart","-f","mp4",output.absolutePath))
+            return com.arthenica.ffmpegkit.ReturnCode.isSuccess(session.returnCode)&&output.length()>0
+        }
+        val copied=mux("copy")
+        coroutineContext.ensureActive()
+        check(copied || mux("aac")){
             "Cannot combine these tracks into MP4. Try another quality."
         }
         picture.delete()
-        sound.delete()
+        sound?.delete()
         return output
     }
     private fun foreground(title:String):ForegroundInfo {
@@ -403,14 +410,17 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                         require(c.responseCode==200||fullFileRange(c.getHeaderField("Content-Range"))!=null){"Partial file received"}
                         c.contentLengthLong
                     }
-                    val mime=c.contentType?.substringBefore(';')?:record.getString("mime")
+                    val declared=record.getString("mime")
+                    val reported=c.contentType?.substringBefore(';')?.trim()
+                    val mime=reported?.takeUnless{it.equals("application/octet-stream",true)}?:declared
                     if(record.getString("mime").substringBefore('/') in listOf("video","audio","image")){
                         check(!mime.startsWith("text/",true)&&!mime.contains("json",true)){"Expected media, received a web page"}
                     }
                     check(!mime.startsWith("text/html",true)||record.optString("mime").startsWith("text/html")){"Server returned a webpage"}
-                    val dest=old?:createOutput(applicationContext,record.getString("location"),record.getString("title"),mime)
+                    val filename=if(old==null)responseFileName(record.getString("title"),mime,c.url.toString(),c.getHeaderField("Content-Disposition"),declared) else record.getString("title")
+                    val dest=old?:createOutput(applicationContext,record.getString("location"),filename,mime)
                     output=dest
-                    store.update(id){it.put("output",dest.toString()).put("status",DownloadManager.STATUS_RUNNING).put("mime",mime).put("detail","Downloading").put("validator",tag?:key).put("total",total).put("bytes",offset)}
+                    store.update(id){it.put("title",filename).put("output",dest.toString()).put("status",DownloadManager.STATUS_RUNNING).put("mime",mime).put("detail","Downloading").put("validator",tag?:key).put("total",total).put("bytes",offset)}
                     var bytes=offset
                     var last=0L
                     c.inputStream.use{input->
@@ -450,28 +460,40 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             store.update(id){it.put("status",DownloadManager.STATUS_RUNNING).put("detail","Reading playlist")}
             val directPair=record.optBoolean("directPair")
             var audio=record.optString("audioTrack").takeIf{it.isNotBlank()}
+            var dash:DashPlan?=null
             val playlist=if(directPair){
                 require(audio!=null){"Missing audio track"}
                 ClearPlaylist(listOf(MediaPart(record.getString("url"))),null)
             }else{
                 var raw=manifest(record.getString("url"))
-                val master=parseHls(raw.first,raw.second)?:error("Invalid HLS playlist")
-                require(!master.isProtected){"Encrypted stream not supported"}
-                if(master.variants.isNotEmpty()){
-                    val variant=master.variants.filterNot{it.audioMissing}.maxByOrNull{it.bandwidth?:0}
-                        ?:error("No playable quality")
-                    audio=variant.audioUrl?:audio
-                    raw=manifest(checkNotNull(variant.url))
+                val body=raw.first.removePrefix("\uFEFF").trimStart()
+                if(body.startsWith("<")){
+                    val selection=record.optString("dashKey").takeIf{it.isNotBlank()}
+                    val plan=DashDocument(body,raw.second).select(selection)
+                    dash=plan
+                    plan.video
+                }else{
+                    require(!record.has("dashKey")){"DASH source changed. Scan the page again."}
+                    val master=parseHls(body,raw.second)?:error("Invalid media playlist")
+                    require(!master.isProtected){"Encrypted stream not supported"}
+                    if(master.variants.isNotEmpty()){
+                        val variant=master.variants.filterNot{it.audioMissing}.maxByOrNull{it.bandwidth?:0}
+                            ?:error("No playable quality")
+                        audio=variant.audioUrl?:audio
+                        raw=manifest(checkNotNull(variant.url))
+                    }
+                    parseClearVodHls(raw.first.removePrefix("\uFEFF"),raw.second)
                 }
-                parseClearVodHls(raw.first,raw.second)
             }
             val audioUrl=audio
-            if(audioUrl!=null){
-                val sound=if(directPair)ClearPlaylist(listOf(MediaPart(audioUrl)),null) else {
-                    val (body,base)=manifest(audioUrl)
-                    parseClearVodHls(body,base)
+            if(dash!=null || audioUrl!=null){
+                val sound=if(dash!=null)dash.audio else if(directPair)
+                    ClearPlaylist(listOf(MediaPart(requireNotNull(audioUrl))),null)
+                else {
+                    val (body,base)=manifest(requireNotNull(audioUrl))
+                    parseClearVodHls(body.removePrefix("\uFEFF"),base)
                 }
-                val joined=pairToMp4(folder,playlist,sound,directPair)
+                val joined=muxMp4(folder,playlist,sound,directPair||dash!=null)
                 coroutineContext.ensureActive()
                 LiveTransfers.beforeRead(id)
                 val filename=record.optString("title").take(140)+"-"+(-id).toString().takeLast(6)+".mp4"

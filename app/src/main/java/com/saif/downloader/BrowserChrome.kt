@@ -159,13 +159,17 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             }
         }
 
-        Row(Modifier.fillMaxWidth().then(swipe).padding(start=6.dp,end=2.dp,top=3.dp,bottom=3.dp),verticalAlignment=Alignment.CenterVertically){
-            Box(Modifier.weight(1f).heightIn(max=maxOf(40.dp,with(LocalDensity.current){32.sp.toDp()})).glassMotion().lens(28,if(dark)colors.surface else Color(0xffefedf1),.92f)){
+        val tint=if(tab.privateMode)Color.White else colors.onBackground
+        Row(Modifier.fillMaxWidth().then(swipe).padding(start=if(home||editing)6.dp else 0.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
+            if(!home&&!editing)IconButton(onClick={browser.home()},modifier=Modifier.width(40.dp)){
+                Icon(Icons.Default.Home,"Home",Modifier.size(21.dp),tint=tint)
+            }
+            Box(Modifier.weight(1f).height(maxOf(34.dp,with(LocalDensity.current){28.sp.toDp()})).glassMotion().lens(22,if(dark)colors.surface else Color(0xffedf1f9),.92f)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Box{
-                        IconButton(onClick={expanded=true},modifier=Modifier.width(42.dp).semantics{contentDescription="Search options"}){
+                        IconButton(onClick={expanded=true},modifier=Modifier.width(if(home||editing)42.dp else 32.dp).semantics{contentDescription="Search options"}){
                             if(home)Row(verticalAlignment=Alignment.CenterVertically){ProviderIcon(engine,searchEngines[engine]);Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(14.dp))}
-                            else Icon(Icons.Default.Search,null)
+                            else Icon(Icons.Default.Search,null,Modifier.size(17.dp))
                         }
                         DropdownMenu(expanded,{expanded=false}){
                             Text("This time search in",Modifier.padding(16.dp))
@@ -181,12 +185,15 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                         if(it.isFocused && !editing && address==tab.url)field=TextFieldValue("")
                         editing=it.isFocused
                     },singleLine=true,
-                        textStyle=MaterialTheme.typography.bodyLarge.copy(color=if(editing&&address==tab.url)Color(if(dark)0xff87bdff else 0xff125ecc)else colors.onSurface),
+                        textStyle=MaterialTheme.typography.bodyMedium.copy(color=if(editing&&address==tab.url)Color(if(dark)0xff87bdff else 0xff125ecc)else colors.onSurface),
                         cursorBrush=SolidColor(colors.primary),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),
                         keyboardActions=KeyboardActions(onGo={go(address)}),
                         decorationBox={inner->Box{if(address.isEmpty())Text(if(editing)"Search $engine or type URL" else if(engine=="Google")"Search" else engine,color=colors.onSurfaceVariant,maxLines=1);inner()}})
                     if(engine=="Google"&&settings.flag("lens",false)&&(home||editing)&&address.isEmpty())IconButton(onClick={go("https://lens.google.com/")}){Icon(Icons.Default.Search,"Google Lens")}
-                    if(address.isNotBlank()&&address!=tab.url)TextButton(onClick={go(address)},contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)){Text("Go")}
+                    if(!home&&!editing)IconButton(onClick={browser.reload()},modifier=Modifier.width(36.dp)){
+                        Icon(Icons.Default.Refresh,"Refresh page",Modifier.size(20.dp))
+                    }
+                    else if(address.isNotBlank()&&address!=tab.url)TextButton(onClick={go(address)},contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)){Text("Go")}
                     else if((home||editing)&&settings.flag("voice",true))IconButton(onClick={
                         runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))}
                             .onFailure{android.widget.Toast.makeText(context,"Voice search unavailable",0).show()}
@@ -201,9 +208,8 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                     }
                 }
             }
-            val tint=if(tab.privateMode)Color.White else colors.onBackground
             if(editing)IconButton(onClick={focus.clearFocus();browser.newTab(privateMode=tab.privateMode);browser.focusAddress=true}){Icon(Icons.Default.Add,"New tab",tint=tint)}
-            else if(!home&&shortcut!="None")IconButton(modifier=Modifier.width(40.dp),onClick={
+            else if(!home&&shortcut!="None"&&shortcut!="Homepage")IconButton(modifier=Modifier.width(40.dp),onClick={
                 when(shortcut){
                     "Share"->share()
                     "Add bookmark"->{settings.save("bookmarks",listOf(tab.url)+settings.values("bookmarks"));android.widget.Toast.makeText(context,"Bookmarked",0).show()}
@@ -293,7 +299,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                     onRelease={it.leaveToolbar={};it.beforeSwitch();it.releaseSession();if(view===it)view=null})
                 PageProgress(tab,Modifier.align(Alignment.TopCenter))
                 if(settings.flag("floating",true)&&tab.videoPresent&&tab.url.startsWith("http")){
-                    val available=tab.sources.values.count{it.kind=="Video" || it.kind=="HLS"}
+                    val available=tab.sources.values.count{it.kind=="Video" || it.kind=="HLS" || it.kind=="DASH"}
                     if(available>0)MediaHandle(if(tab.feedMode)tab.slots.size else available){open("Find media")}
                 }
             }
@@ -304,8 +310,6 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             Row(Modifier.fillMaxWidth().background(colors.surface),horizontalArrangement=Arrangement.SpaceEvenly){
                 IconButton(onClick={tab.session.goBack()},enabled=tab.back){Icon(Icons.Default.ArrowBack,"Back")}
                 IconButton(onClick={tab.session.goForward()},enabled=tab.forward){Icon(Icons.Default.ArrowForward,"Forward")}
-                IconButton(onClick={browser.home()}){Icon(Icons.Default.Home,"Home")}
-                IconButton(onClick={browser.reload()},enabled=!home){Icon(Icons.Default.Refresh,"Reload")}
                 IconButton(onClick={open("Downloads")}){DownloadGlyph(colors.onSurface)}
             }
         }
@@ -692,7 +696,7 @@ private fun takeTabPreview(view:GeckoView,tab:GeckoTab,browser:GeckoBrowser,done
     }
 }
 
-@Composable private fun DownloadGlyph(color:Color){
+@Composable internal fun DownloadGlyph(color:Color){
     Canvas(Modifier.size(24.dp).semantics{contentDescription="Downloads"}){
         fun line(x:Float,y:Float,u:Float,v:Float)=drawLine(color,Offset(x,y)*size.width,Offset(u,v)*size.width,2.dp.toPx(),StrokeCap.Round)
         line(.5f,.12f,.5f,.65f);line(.27f,.44f,.5f,.68f);line(.73f,.44f,.5f,.68f)

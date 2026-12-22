@@ -28,7 +28,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 
 internal class Optics(settings:AppSettings){
-    var edge by mutableFloatStateOf(settings.choice("glassEdge","10").toFloatOrNull()?.coerceIn(0f,35f)?:10f)
+    var edge by mutableFloatStateOf(settings.choice("glassEdge","6").toFloatOrNull()?.coerceIn(0f,35f)?:6f)
     var shine by mutableFloatStateOf(settings.choice("glassShine","65").toFloatOrNull()?.coerceIn(0f,100f)?:65f)
     var depth by mutableFloatStateOf(settings.choice("glassDepth","50").toFloatOrNull()?.coerceIn(0f,100f)?:50f)
     var blur by mutableFloatStateOf(settings.choice("glassBlur","6").toFloatOrNull()?.coerceIn(0f,24f)?:6f)
@@ -64,17 +64,16 @@ fun GlassScene(dark:Boolean,settings:AppSettings,active:Boolean,content:@Composa
 
 // Displace the backdrop before drawing native text and the independently sized outline.
 @Composable
-internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.surface,opacity:Float=.74f,elevation:Int=3):Modifier{
+internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.surface,opacity:Float=.74f,elevation:Int=3,crystal:Boolean=false):Modifier{
     val shape=RoundedCornerShape(radius.dp)
     if(!LocalGlass.current)return clip(shape).background(tint)
     val dark=tint.luminance()<.38f
     val edgeDp=LocalOptics.current.edge/10f
     val luster=LocalOptics.current.shine/100f
-    val depth=LocalOptics.current.depth/100f
     val image=LocalBackdrop.current
     val plane=LocalPlane.current
     val scene=LocalScene.current
-    val useLens=Build.VERSION.SDK_INT>=31 && (image!=null || plane!=null)
+    val useLens=Build.VERSION.SDK_INT>=31 && (image!=null || plane!=null || crystal)
     var location by remember{mutableStateOf(Offset.Zero)}
     var bounds by remember{mutableStateOf(IntSize.Zero)}
     val layer=if(useLens)rememberGraphicsLayer()else null
@@ -85,22 +84,29 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
     } else Modifier
     return then(tracking).clip(shape).drawWithCache{
             val r=radius.dp.toPx().coerceAtMost(size.minDimension/2)
-            val edge=Brush.linearGradient(listOf(Color.White.copy(alpha=if(dark).55f else .98f),
-                Color.White.copy(alpha=.10f),Color(0xff79b8ef).copy(alpha=.16f),Color.White.copy(alpha=.65f)),Offset.Zero,Offset(size.width,size.height))
-            val shine=Brush.verticalGradient(listOf(Color.White.copy(alpha=if(dark).13f else .46f),Color.Transparent),endY=10.dp.toPx())
-            val foot=Brush.verticalGradient(listOf(Color.Transparent,Color(0xff0c3457).copy(alpha=.09f)),startY=(size.height-7.dp.toPx()).coerceAtLeast(0f),endY=size.height.coerceAtLeast(1f))
+            val edge=Brush.linearGradient(listOf(
+                Color(0xfff8fdff).copy(alpha=.75f),Color(0xffd9eeff).copy(alpha=.11f),
+                Color(0xff94bcff).copy(alpha=.23f),Color(0xfff3fbff).copy(alpha=.8f)),
+                Offset.Zero,Offset(size.width,size.height))
             val px=edgeDp.dp.toPx()
-            val glint=Brush.radialGradient(listOf(Color.White.copy(alpha=.7f),Color.Transparent),
-                Offset(size.width*.19f,0f),maxOf(1f,size.minDimension*.95f))
-            val bounce=Brush.radialGradient(listOf(Color.White.copy(alpha=.6f),Color.Transparent),
-                Offset(size.width*.81f,size.height),maxOf(1f,size.minDimension*.76f))
+            val glint=Brush.radialGradient(listOf(Color.White,Color.Transparent),
+                Offset(size.width*.14f,0f),maxOf(1f,size.minDimension*.80f))
+            val bounce=Brush.radialGradient(listOf(Color(0xffe1f7ff),Color.Transparent),
+                Offset(size.width*.86f,size.height),maxOf(1f,size.minDimension*.68f))
+            // In a web sheet the page is a separate surface. Refract an app-drawn
+            // blue highlight instead of reading any pixels from the page.
+            val ice=if(crystal)Brush.linearGradient(listOf(
+                Color(0xffe4f9ff).copy(alpha=if(dark).21f else .43f),Color.Transparent,
+                Color(0xff739dff).copy(alpha=.19f),Color.Transparent),
+                Offset.Zero,Offset(size.width*.84f,size.height*1.45f)) else null
             val rim=Stroke(px)
             onDrawWithContent{
                 if(layer!=null&&size.minDimension>0f){
                     layer.renderEffect=effect
                     layer.record{
                         drawRect(tint)
-                        if(image!=null){
+                        if(ice!=null)drawRect(ice)
+                        else if(image!=null){
                             val shift=image.origin-location
                             translate(shift.x,shift.y){drawImage(image.bitmap,dstSize=image.bounds)}
                         }else if(plane!=null){
@@ -110,13 +116,17 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
                     }
                     drawLayer(layer)
                 }
-                drawRect(tint.copy(alpha=if(useLens)if(dark).39f else .48f else opacity))
-                drawRect(shine,alpha=luster*.68f)
-                drawRect(foot,alpha=depth*.7f)
+                if(!useLens){
+                    drawRect(tint.copy(alpha=opacity))
+                    if(ice!=null)drawRect(ice)
+                }else if(!crystal){
+                    val frost=if(dark)Color(0xff101a30) else Color(0xfff0f6ff)
+                    drawRect(lerp(tint,frost,.54f).copy(alpha=if(dark).38f else .52f))
+                }
                 if(r>0f && luster>0f){
-                    val gloss=Stroke(minOf(r*.24f,4.dp.toPx()))
+                    val gloss=Stroke(minOf(r*.15f,1.6.dp.toPx()))
                     drawRoundRect(glint,cornerRadius=CornerRadius(r),style=gloss,alpha=luster)
-                    drawRoundRect(bounce,cornerRadius=CornerRadius(r),style=gloss,alpha=luster)
+                    drawRoundRect(bounce,cornerRadius=CornerRadius(r),style=gloss,alpha=luster*.86f)
                 }
                 drawContent()
                 if(px>0f&&size.minDimension>px)drawRoundRect(edge,Offset(px/2,px/2),Size(size.width-px,size.height-px),
@@ -232,10 +242,12 @@ private object Refraction {
             half4 color=source.eval(uv);
             float facing=dot(n,float2(-0.55,-0.835));
             float reflection=pow(max(0.0,facing),5.0)+0.55*pow(max(0.0,-facing),6.0);
-            float line=exp(-abs(inset-radius*0.055)*12.0/radius);
+            float line=exp(-abs(inset-0.9)*1.15);
             float caustic=4.0*slope*(1.0-slope)*max(-facing,0.0);
-            float spec=shine*(line*(0.18+0.72*reflection)+0.26*reflection*slope+0.24*caustic*depth);
-            return half4(mix(color.rgb,half3(color.a),half(clamp(spec,0.0,1.0))),color.a);
+            float spec=shine*(line*(0.08+1.25*reflection)+0.08*caustic*depth);
+            float luminance=dot(float3(color.rgb),float3(0.2126,0.7152,0.0722));
+            half3 glass=mix(color.rgb,half3(luminance)*half3(0.89,0.96,1.0),half(0.24*slope));
+            return half4(mix(glass,half3(color.a),half(clamp(spec,0.0,1.0))),color.a);
         }
     """.trimIndent())}catch(_:IllegalArgumentException){null}}
     fun effect(bounds:IntSize,r:Float,bend:Float,depth:Float,shine:Float):android.graphics.RenderEffect?{

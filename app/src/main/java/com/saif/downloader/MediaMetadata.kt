@@ -5,7 +5,7 @@ import java.time.Duration
 import java.util.Locale
 
 data class MediaVariant(val label:String,val bandwidth:Long?,val url:String?=null,val resolution:String?=null,
-    val audioUrl:String?=null,val audioMissing:Boolean=false)
+    val audioUrl:String?=null,val audioMissing:Boolean=false,val dashKey:String?=null)
 data class MediaLinkResult(
     val url:String, val kind:String, val title:String="", val thumbnail:String?=null,
     val duration:Double?=null,val width:Int?=null,val height:Int?=null,val bytes:Long?=null,
@@ -27,7 +27,7 @@ fun normalizedHeight(height:Int?):Int?=height?.let { h -> listOf(144,240,360,480
 fun mediaFileTitle(url:String):String=runCatching{URI(url).path.trimEnd('/').substringAfterLast('/').take(160)}.getOrDefault("").ifBlank{"Media file"}
 
 data class MediaRequestContext(val referer:String?=null,val userAgent:String?=null,
-    val audioTrack:String?=null,val directPair:Boolean=false){
+    val audioTrack:String?=null,val directPair:Boolean=false,val dashKey:String?=null){
     fun headers():Map<String,String> = buildMap {
         referer?.takeIf{validatedUrl(it)!=null && it.none{c->c.isISOControl()}}?.let{put("Referer",it)}
         userAgent?.take(500)?.takeIf{it.none{c->c.isISOControl()}}?.let{put("User-Agent",it)}
@@ -88,7 +88,7 @@ fun parseHls(text:String,base:String):MediaLinkResult? {
         .sum().takeIf{it>0 && it.isFinite()}
     val isProtected=lines.any(::encryptedHls)
     val live=variants.isEmpty() && lines.none{it=="#EXT-X-ENDLIST"}
-    return MediaLinkResult(base,"HLS",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true,requiresMuxer=variants.any{it.audioUrl!=null})
+    return MediaLinkResult(base,"HLS",duration=duration?.takeUnless{live},variants=variants.distinct().sortedWith(compareBy<MediaVariant>{it.audioMissing}.thenByDescending{it.bandwidth?:0}),isProtected=isProtected,live=live,verified=true,requiresMuxer=variants.any{it.audioUrl!=null})
 }
 fun isoDuration(value:String?):Double?=runCatching{Duration.parse(value.orEmpty()).toMillis()/1000.0}.getOrNull()?.takeIf{it>0}
 fun formatDuration(seconds:Double?):String {

@@ -14,7 +14,7 @@ browser.webRequest.onHeadersReceived.addListener(d=>{
   redirects.delete(d.requestId);
   const get=k=>d.responseHeaders?.find(h=>h.name.toLowerCase()===k)?.value||"";
   const mime=get("content-type").toLowerCase().split(";")[0].trim();
-  const kind=mime.includes("mpegurl")?"HLS":/^video\/(mp4|webm|quicktime)$/.test(mime)?"Video":"";
+  const kind=mime==="application/dash+xml"?"DASH":mime.includes("mpegurl")?"HLS":/^video\/(mp4|webm|quicktime)$/.test(mime)?"Video":"";
   if(kind&&d.tabId>=0&&d.method==="GET"&&!/(?:^|\/)(?:init|segment|chunk|frag)[-_]?\d*\.|[?&](range|bytestart|byteend)=|\.(m4s|ts|cmfv)(?:[?#]|$)|\.googlevideo\.com\/videoplayback/i.test(d.url)){
     for(const url of [d.url,original])if(url)observed.set(d.tabId+" "+d.frameId+" "+url,{type:kind,time:Date.now()});
     trim(observed);

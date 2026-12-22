@@ -34,3 +34,23 @@ fun safeFileName(input: String): String {
     }.joinToString("").trim('.').take(160)
     return name.ifBlank { "download" }
 }
+
+// Keep a meaningful user title, but give unnamed redirects the server's file name and type.
+internal fun responseFileName(current:String,mime:String,url:String,disposition:String?,declared:String):String {
+    val suggested=if(declared=="application/octet-stream" && !disposition.isNullOrBlank())
+        attachmentName(url,disposition,mime) else current
+    val extension=when(mime.lowercase(Locale.ROOT)){
+        "video/mp4"->"mp4"
+        "video/webm"->"webm"
+        "video/quicktime"->"mov"
+        "video/x-matroska"->"mkv"
+        "audio/mp4"->"m4a"
+        "audio/mpeg"->"mp3"
+        "audio/ogg"->"ogg"
+        else->return safeFileName(suggested)
+    }
+    val name=safeFileName(suggested)
+    if(name.endsWith(".$extension",true))return name
+    val stem=if(name.substringAfterLast('.', "").lowercase() in setOf("mp4","m4v","webm","mov","mkv","m4a","mp3","ogg","bin","php","html"))name.substringBeforeLast('.') else name
+    return stem.trimEnd().ifBlank{"Download"}.take(150)+".$extension"
+}

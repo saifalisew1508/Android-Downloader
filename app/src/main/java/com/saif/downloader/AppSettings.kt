@@ -199,8 +199,8 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                         onValueChangeFinished={settings.choose("glassShine",optics.shine.toInt().toString())})
                     if(api<33)Text("Blur requires Android 12. Refraction requires Android 13.",style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={
-                        optics.shine=65f;optics.edge=10f
-                        settings.choose("glassEdge","10");settings.choose("glassShine","65")
+                        optics.shine=65f;optics.edge=6f
+                        settings.choose("glassEdge","6");settings.choose("glassShine","65")
                         optics.blur=6f;optics.refraction=65f;optics.depth=50f;settings.choose("glassDepth","50")
                         settings.choose("glassBlur","6");settings.choose("glassBend","65")
                     }){Text("Reset glass effects")}
@@ -270,7 +270,7 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 Text("Auto convert to MP4",style=MaterialTheme.typography.titleMedium)
                 Text("Convert completed local files while the app is open. Originals are preserved. Codec support varies by device.",style=MaterialTheme.typography.bodySmall)
                 listOf("M3U8 (HLS)" to "m3u8","MPD (DASH)" to "mpd","WEBM" to "webm","MKV" to "mkv","MOV" to "mov","OGG" to "ogg","FLV" to "flv","AVI" to "avi","ASF" to "asf","3GP" to "3gp","WMV" to "wmv").forEach{(label,format)->
-                    if(format=="mpd")Text("MPD (DASH) — stream export not supported yet",style=MaterialTheme.typography.bodyMedium)
+                    if(format=="mpd")Text("MPD (DASH) · Supported MP4 tracks are combined automatically",style=MaterialTheme.typography.bodyMedium)
                     else StoredToggle(label,"",settings.autoConvert(format)){settings.setAutoConvert(format,it)}
                 }
             }

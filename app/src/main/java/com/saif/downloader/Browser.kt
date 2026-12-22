@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.asImageBitmap
 import android.webkit.WebResourceResponse
-import android.text.format.Formatter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
@@ -372,10 +371,10 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
     BackHandler(url.isNotEmpty()){if(!browser.back())browser.home()}
     Column(Modifier.fillMaxSize()) {
         Surface(color=MaterialTheme.colorScheme.surfaceContainer,contentColor=MaterialTheme.colorScheme.onSurface) {
-            Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal=5.dp),
+            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal=5.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)) {
                 IconButton(onClick={browser.home()},modifier=Modifier.size(36.dp).semantics{contentDescription="Home"}){Text("⌂",style=MaterialTheme.typography.headlineSmall)}
-                GlassPanel(Modifier.weight(1f).height(42.dp),16){
+                GlassPanel(Modifier.weight(1f).height(34.dp),17){
                     Row(Modifier.fillMaxSize().padding(start=10.dp,end=2.dp),verticalAlignment=Alignment.CenterVertically){
                         BasicTextField(value=address,onValueChange={address=it},modifier=Modifier.weight(1f),singleLine=true,
                             textStyle=MaterialTheme.typography.bodyMedium.copy(color=MaterialTheme.colorScheme.onSurface),
@@ -501,7 +500,6 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
     }
     var selected by remember(enriched.url){mutableStateOf<MediaVariant?>(null)}
     val quality=selected?.takeIf{it in enriched.variants}?:enriched.variants.firstOrNull()
-    val variantSize=quality?.bandwidth?.let{rate->enriched.duration?.takeIf{!enriched.live}?.let{(rate*it/8).toLong()}}
     val format=displayMediaFormat(enriched)
     var showLink by remember(enriched.url){mutableStateOf(false)}
     val sourceLink=quality?.url?:enriched.url
@@ -521,7 +519,7 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
             }){Text("Copy")}
         })
     }
-    GlassPanel(Modifier.fillMaxWidth(),18){
+    GlassPanel(Modifier.fillMaxWidth(),24){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
                 val frame=remember(enriched.thumbnailFrame){runCatching{enriched.thumbnailFrame?.substringAfter(",")?.let{android.util.Base64.decode(it,android.util.Base64.DEFAULT)}?.let{BitmapFactory.decodeByteArray(it,0,it.size)}}.getOrNull()}
@@ -542,72 +540,43 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                         Text(enriched.title.ifBlank{Uri.parse(enriched.url).lastPathSegment?:enriched.kind},Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=3,overflow=TextOverflow.Ellipsis)
                         Text(" ✎",color=MaterialTheme.colorScheme.primary)
                     }
-                    Text(listOfNotNull(format,enriched.height?.let{"${it}p"},
+                    Text(listOfNotNull(format,quality?.resolution,
                         if(enriched.live)"Live" else enriched.duration?.let{formatDuration(it)}).joinToString(" · "),
                         style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
-                    Text(if(enriched.playback)"Player source" else "Network source",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                Text(quality?.resolution?:quality?.label?.takeIf{it.endsWith("p")}?:if(enriched.height!=null&&enriched.width!=null)"${enriched.width} × ${enriched.height}" else if(enriched.height!=null)"${enriched.height}p" else "Resolution unknown",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(when{
-                    variantSize!=null -> "≈ "+Formatter.formatShortFileSize(context,variantSize)
-                    quality!=null -> "Size at transfer"
-                    enriched.bytes!=null -> Formatter.formatShortFileSize(context,enriched.bytes!!)
-                    enriched.estimatedBytes!=null -> "≈ "+Formatter.formatShortFileSize(context,enriched.estimatedBytes!!)
-                    enriched.duration!=null && enriched.height!=null && enriched.kind=="Video" && !enriched.live -> {
-                        val h=enriched.height!!
-                        val bitrate=when{h>=2160->16000;h>=1440->8000;h>=1080->4000;h>=720->2200;h>=480->1100;else->600}
-                        "≈ "+Formatter.formatShortFileSize(context,(enriched.duration!!*bitrate*125).toLong())+" (estimate)"
-                    }
-                    else -> "Size at transfer"
-                },style=MaterialTheme.typography.bodySmall)
+            if(!enriched.isProtected&&(enriched.verified||enriched.playerFile)){
+                MediaQualities(enriched,quality){selected=it}
             }
-            if(enriched.variants.isNotEmpty()){
-                Text("Available qualities",style=MaterialTheme.typography.labelMedium)
-                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    items(enriched.variants.distinct()){quality->
-                        Surface(onClick={selected=quality},shape=RoundedCornerShape(12.dp),color=if((selected?:enriched.variants.firstOrNull())==quality)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant){
-                            Column(Modifier.padding(horizontal=12.dp,vertical=8.dp)){
-                                Text(quality.label,style=MaterialTheme.typography.labelLarge)
-                                if(quality.bandwidth!=null) {
-                                    Text("${quality.bandwidth/1000} kbps",style=MaterialTheme.typography.bodySmall)
-                                    enriched.duration?.let { seconds -> Text("≈ "+Formatter.formatShortFileSize(context,(seconds*quality.bandwidth/8).toLong()),style=MaterialTheme.typography.bodySmall) }
-                                }
-                            }
-                        }
-                    }
+            Row(Modifier.fillMaxWidth().clickable{showLink=true}.padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(Uri.parse(sourceLink).host.orEmpty(),Modifier.weight(1f),maxLines=1,
+                    overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("View link",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+            }
+            val playable=enriched.kind in listOf("Video","Audio","HLS","DASH")
+            if((enriched.verified||enriched.playerFile)&&!enriched.isProtected&&playable){
+                MediaAction("Preview media",preview=true){
+                    val previewUrl=if(enriched.kind=="HLS"&&quality?.audioUrl==null)quality?.url else null
+                    onPreview(enriched.copy(url=previewUrl?:enriched.transferUrl()))
                 }
-            }
-            Text(sourceLink.substringBefore("?").substringBefore("#"),Modifier.fillMaxWidth().clickable{showLink=true}.padding(vertical=8.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            if(enriched.verified && !enriched.isProtected && enriched.mime?.startsWith("text/html")!=true && enriched.kind in listOf("Video","Audio","HLS","DASH")) {
-                OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null&&quality.audioUrl==null)enriched.copy(url=quality.url) else enriched.copy(url=enriched.transferUrl()))},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
             }
             when {
-                enriched.playerFile&&!enriched.isProtected&&!enriched.live -> {
-                    Button(onClick={onDownload(enriched)},modifier=Modifier.fillMaxWidth().glassMotion().height(50.dp)){
-                        Text("Download video"+(enriched.height?.let{" · "+it+"p"}?:""))
-                    }
-                    Text("File checked when the transfer starts",style=MaterialTheme.typography.bodySmall)
-                }
-                !enriched.verified -> {
-                    Text("Unavailable: "+(enriched.failure?:"Media response could not be verified"),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-                }
-                enriched.isProtected -> Text("Protected or encrypted stream · not downloadable.",style=MaterialTheme.typography.bodySmall)
-                enriched.kind=="DASH" -> Text("DASH merging is not yet supported.",style=MaterialTheme.typography.bodySmall)
-                enriched.kind=="HLS" && enriched.live -> Text("Live stream saving is not supported.",style=MaterialTheme.typography.bodySmall)
-                quality?.audioMissing==true -> Text("Missing audio playlist for this quality. Choose another quality.")
-                enriched.kind=="HLS" || enriched.request.directPair -> {
-                    val paired=quality?.audioUrl!=null || enriched.request.directPair
-                    Button(onClick={
-                        val request=if(enriched.request.directPair)enriched.request else enriched.request.copy(audioTrack=quality?.audioUrl)
-                        onStream(quality?.url?:enriched.transferUrl(),enriched.title.ifBlank{"Video"}+(quality?.label?.let{" "+it}?:""),request)
-                    },modifier=Modifier.fillMaxWidth()){
-                        Text("Download "+(quality?.label?:"video")+if(paired)" · MP4 with audio" else "")
+                enriched.isProtected -> Text("Protected or encrypted media cannot be saved.")
+                enriched.live -> Text("Live streams cannot be saved as a complete video.")
+                enriched.playerFile -> MediaAction("Download video"){onDownload(enriched)}
+                !enriched.verified -> Text(enriched.failure?:"No verified media response",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                enriched.kind=="DASH" && quality?.dashKey==null -> Text("Only single-period MP4 presentations are supported.")
+                quality?.audioMissing==true -> Text("Missing audio playlist. Choose another quality.")
+                enriched.kind=="HLS" || enriched.kind=="DASH" || enriched.request.directPair -> {
+                    val suffix=quality?.label?.let{" $it"}.orEmpty()
+                    val mp4=quality?.audioUrl!=null || enriched.request.directPair || enriched.kind=="DASH"
+                    MediaAction("Download"+suffix+if(mp4)" · MP4" else ""){
+                        val request=if(enriched.request.directPair)enriched.request else
+                            enriched.request.copy(audioTrack=quality?.audioUrl,dashKey=quality?.dashKey)
+                        onStream(quality?.url?:enriched.transferUrl(),enriched.title.ifBlank{"Video"}+suffix,request)
                     }
                 }
-                enriched.mime?.startsWith("text/html")==true -> Text("This link points to a webpage, not a media file.",style=MaterialTheme.typography.bodySmall)
-                else -> Button(onClick={onDownload(enriched)},modifier=Modifier.fillMaxWidth()){Text("Download file")}
+                else -> MediaAction("Download file"){onDownload(enriched)}
             }
         }
     }
