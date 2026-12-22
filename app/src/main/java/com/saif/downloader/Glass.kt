@@ -40,7 +40,7 @@ internal val LocalGlass=staticCompositionLocalOf{true}
 internal val LocalGlassChoice=staticCompositionLocalOf<MutableState<Boolean>>{error("Missing glass preference")}
 
 @Composable
-fun GlassScene(dark:Boolean,settings:AppSettings,content:@Composable BoxScope.()->Unit){
+fun GlassScene(dark:Boolean,settings:AppSettings,active:Boolean,content:@Composable BoxScope.()->Unit){
     val context=LocalContext.current
     val enabled=remember{mutableStateOf(settings.flag("liquid",true))}
     val power=remember{context.getSystemService(PowerManager::class.java)}
@@ -55,7 +55,7 @@ fun GlassScene(dark:Boolean,settings:AppSettings,content:@Composable BoxScope.()
     val optics=remember(settings){Optics(settings)}
     CompositionLocalProvider(LocalOptics provides optics,LocalGlassChoice provides enabled,LocalGlass provides (enabled.value&&!saving&&LocalView.current.isHardwareAccelerated)){
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background,contentColor=MaterialTheme.colorScheme.onBackground){
-            Box(Modifier.fillMaxSize(),content=content)
+            Scene(settings,dark,saving,active,content)
         }
     }
 }
@@ -68,7 +68,9 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
     val dark=tint.luminance()<.38f
     val depth=LocalOptics.current.depth/100f
     val image=LocalBackdrop.current
-    val useLens=Build.VERSION.SDK_INT>=31 && (image!=null || elevation>=4)
+    val plane=LocalPlane.current
+    val scene=LocalScene.current
+    val useLens=Build.VERSION.SDK_INT>=31 && (image!=null || plane!=null)
     var location by remember{mutableStateOf(Offset.Zero)}
     var bounds by remember{mutableStateOf(IntSize.Zero)}
     val layer=if(useLens)rememberGraphicsLayer()else null
@@ -93,13 +95,14 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
                         if(image!=null){
                             val shift=image.origin-location
                             translate(shift.x,shift.y){drawImage(image.bitmap,dstSize=image.bounds)}
-                        }else{
-                            drawRect(Brush.linearGradient(listOf(Color.White.copy(alpha=.55f),Color.Transparent,Color.Black.copy(alpha=.24f),Color.Transparent,Color.Cyan.copy(alpha=.25f)),Offset.Zero,Offset(size.width,size.height)))
+                        }else if(plane!=null){
+                            val shift=scene.origin-location
+                            translate(shift.x,shift.y){drawLayer(plane)}
                         }
                     }
                     drawLayer(layer)
                 }
-                drawRect(tint.copy(alpha=if(useLens).37f else opacity))
+                drawRect(tint.copy(alpha=if(useLens)if(dark).39f else .48f else opacity))
                 drawRect(shine,alpha=depth)
                 drawRect(foot,alpha=depth)
                 if(r>0f && depth>0f){
@@ -124,7 +127,7 @@ fun GlassPanel(modifier:Modifier=Modifier,radius:Int=20,content:@Composable BoxS
 // Record only Compose content, never read website pixels or capture the display.
 @Composable
 internal fun GlassHeaderScreen(header:@Composable ()->Unit,body:@Composable ColumnScope.(Modifier)->Unit){
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)){
+    Column(Modifier.fillMaxSize()){
         Box(if(LocalGlass.current)Modifier.padding(8.dp).lens(28) else Modifier.fillMaxWidth()){header()}
         body(Modifier)
     }
@@ -132,7 +135,7 @@ internal fun GlassHeaderScreen(header:@Composable ()->Unit,body:@Composable Colu
 
 @Composable
 internal fun Modifier.glassRow():Modifier = if(!LocalGlass.current)this else
-    padding(horizontal=9.dp,vertical=4.dp).glassMotion().lens(23,MaterialTheme.colorScheme.surfaceVariant,.48f,4)
+    padding(horizontal=12.dp,vertical=5.dp).glassMotion().lens(28,MaterialTheme.colorScheme.surfaceVariant,.48f,4)
 
 // Track the touch in the initial pass so normal clicks, scrolling and dragging keep ownership.
 @Composable
@@ -206,8 +209,11 @@ private object Refraction {
             float d=length(b);
             float2 normal=sign(q)*b/max(d,0.001);
             float edge=smoothstep(radius*(0.94-depth*0.94),radius,d);
-            float2 pos=p-normal*(edge*edge*radius*strength*0.78);
-            return source.eval(clamp(pos,float2(0.5),bounds-0.5));
+            float2 pos=p-normal*(edge*edge*radius*strength*0.92);
+            half4 sampleColor=source.eval(clamp(pos,float2(0.5),bounds-0.5));
+            float light=dot(normal,normalize(float2(-0.55,-0.83)));
+            float rim=pow(edge,5.0)*depth;
+            return half4(mix(sampleColor.rgb,half3(1.0),half(rim*(0.13+0.64*max(0.0,light)))),sampleColor.a);
         }
     """.trimIndent())}
     fun effect(bounds:IntSize,r:Float,bend:Float,depth:Float):android.graphics.RenderEffect{

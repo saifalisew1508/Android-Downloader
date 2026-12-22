@@ -33,6 +33,7 @@ jobs:
       - run: node scripts/media-bridge.test.cjs
       - run: node scripts/sizes-test.cjs
       - run: node scripts/preload.test.cjs
+      - run: node scripts/feed.test.cjs
       - run: gradle :app:assembleDebug :app:testDebugUnitTest -PdeviceApks --no-daemon
       - if: github.event_name == 'workflow_dispatch'
         run: gradle :app:assembleDebugAndroidTest --no-daemon
@@ -183,9 +184,30 @@ jobs:
         with:
           name: ios-launch
           path: ${{ runner.temp }}/ios-launch.png
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build portable Windows x64 browser
+        shell: pwsh
+        run: |
+          $v = [regex]::Match((Get-Content app/build.gradle.kts -Raw), 'versionName = "([0-9.]+)"').Groups[1].Value
+          dotnet publish windows/Velox.csproj -c Release -r win-x64 --self-contained true -p:Version=$v -o portable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $test = Start-Process portable/Velox.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($test.ExitCode) { exit $test.ExitCode }
+          Compress-Archive -Path portable/* -DestinationPath "Velox-$v-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: velox-windows
+          path: Velox-*-windows-x64.zip
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [build, play, ios]
+    needs: [build, play, ios, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -82,8 +82,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     }
     val backdrop=when{
         tab.privateMode->Color(0xff39215f)
-        home&&dark->Color(0xff182549)
-        home->when(settings.choice("wallpaper","Blush")){"Lilac"->Color(0xffede8ff);"Sky"->Color(0xffe7f3fc);"Plain"->colors.background;else->Color(0xfffaf3f2)}
+        home->Color.Transparent
         else->colors.background
     }
     var editing by remember(tab){mutableStateOf(false)}
@@ -293,7 +292,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                     },
                     onRelease={it.leaveToolbar={};it.beforeSwitch();it.releaseSession();if(view===it)view=null})
                 PageProgress(tab,Modifier.align(Alignment.TopCenter))
-                if(tab.sources.isNotEmpty()&&settings.flag("floating",true))MediaHandle(tab.sources.size){open("Find media")}
+                if(settings.flag("floating",true)&&tab.url.startsWith("http"))MediaHandle(if(tab.feedMode)tab.slots.size else tab.sources.size){open("Find media")}
             }
             results()
         }
@@ -408,7 +407,7 @@ private fun MediaHandle(count:Int,onClick:()->Unit){
         Box(contentAlignment=Alignment.Center,modifier=Modifier.offset{IntOffset((x*w).roundToInt(),(y*h).roundToInt())}.size(58.dp)
             .pointerInput(w,h){detectDragGestures{change,delta->change.consume();x=(x+delta.x/w).coerceIn(0f,1f);y=(y+delta.y/h).coerceIn(0f,1f)}}
             .glassMotion().lens(29,Color(0xff0577c8),.78f,6).clickable(onClick=onClick).semantics{contentDescription="Find media"}){
-            BadgedBox(badge={Badge{Text(count.toString())}}){Canvas(Modifier.size(27.dp)){
+            BadgedBox(badge={if(count>0)Badge{Text(count.toString())}}){Canvas(Modifier.size(27.dp)){
                 val pen=2.2.dp.toPx()
                 fun stroke(x:Float,y:Float,u:Float,v:Float)=drawLine(Color.White,androidx.compose.ui.geometry.Offset(size.width*x,size.height*y),androidx.compose.ui.geometry.Offset(size.width*u,size.height*v),pen,StrokeCap.Round)
                 stroke(.5f,.10f,.5f,.67f);stroke(.27f,.45f,.5f,.68f);stroke(.73f,.45f,.5f,.68f);stroke(.2f,.88f,.8f,.88f)

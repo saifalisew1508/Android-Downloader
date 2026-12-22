@@ -299,8 +299,8 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         toggle("Shake to summarize","shake")
                     }
                     "Homepage"->{
-                        Text("Wallpaper · Light theme",Modifier.padding(18.dp))
-                        options("wallpaper",listOf("Blush","Sky","Lilac","Plain"))
+                        Text("Wallpapers",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
+                        WallpaperPicker(settings)
                         HorizontalDivider()
                         toggle("Start on the homepage","home_start")
                         toggle("Recently visited","home_history")
@@ -374,7 +374,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         Option("FFmpegKit 6.1.1","LGPL v3 · Source and build information"){browser.newTab("https://github.com/moizhassankh/ffmpeg-kit-android-16KB");exit()}
                         Option("LGPL v3","View license"){browser.newTab("https://www.gnu.org/licenses/lgpl-3.0.html");exit()}
                         Option("Mozilla GeckoView","Mozilla Public License 2.0"){browser.newTab("https://www.mozilla.org/MPL/2.0/");exit()}
-                        Option("Source code"){browser.newTab("https://github.com/saifalisew1508/Android-Downloader");exit()}
+                        Option("Source code"){browser.newTab("https://github.com/saifalisew1508/Velox");exit()}
                     }
                 }
             }

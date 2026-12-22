@@ -46,6 +46,11 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
     var title by mutableStateOf("")
     var back by mutableStateOf(false)
     var forward by mutableStateOf(false)
+    var videoPresent by mutableStateOf(false)
+    var feedMode by mutableStateOf(false)
+    var missingCurrent by mutableStateOf(false)
+    var slots by mutableStateOf<Map<String,Int>>(emptyMap())
+    fun resetFeed(){videoPresent=false;feedMode=false;missingCurrent=false;slots=emptyMap()}
     val sources=mutableStateMapOf<String,MediaLinkResult>()
     internal val cache=PageProbeCache()
     var desktop by mutableStateOf(false)
@@ -244,6 +249,22 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     return null
                 }
                 val array=message.optJSONArray("media")?:return null
+                val info=message.optJSONObject("windowInfo")
+                if(info!=null){
+                    val top=info.optString("page").substringBefore("#")==tab.url.substringBefore("#")
+                    if(top || !tab.videoPresent || info.optBoolean("feed")){
+                        tab.videoPresent=info.optBoolean("video")
+                        tab.feedMode=info.optBoolean("feed")&&tab.videoPresent
+                        tab.missingCurrent=info.optBoolean("missing")
+                        tab.slots=buildMap{
+                            for(j in 0 until minOf(5,array.length())){
+                                val row=array.optJSONObject(j)?:continue
+                                val url=validatedUrl(row.optString("url"))?:continue
+                                put(url,row.optInt("slot"))
+                            }
+                        }
+                    }
+                }
                 for(i in 0 until array.length()){
                     val item=array.optJSONObject(i)?:continue
                     val link=validatedUrl(item.optString("url"))?:continue
@@ -263,7 +284,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     val merged=if(previous==null)media else media.copy(
                         bytes=media.bytes?:previous.bytes,title=media.title.takeUnless{it==mediaFileTitle(link)}?:previous.title,
                         thumbnail=poster?:previous.thumbnail,thumbnailFrame=frame?:previous.thumbnailFrame)
-                    if(tab.sources[key]!=merged)tab.sources[key]=merged
+                    if(tab.sources[key]!=merged && (info==null || previous==null || !previous.playback))tab.sources[key]=merged
                 }
                 return null
             }
@@ -328,7 +349,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 tab.surface=tab.surface.location(url)
                 if(url==null)return
                 val next=url.takeUnless{it.equals("about:blank",true)}.orEmpty()
-                if(tab.url!=next){tab.favicon=null;tab.pageTitle="";tab.pagePoster=null;tab.title="";tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;if(tab.url.substringBefore('#')!=next.substringBefore('#'))tab.previewImage=null;tab.sources.clear();tab.cache.clear();tab.generation++}
+                if(tab.url!=next){tab.favicon=null;tab.pageTitle="";tab.pagePoster=null;tab.title="";tab.highlights="";tab.hideToolbar=false;tab.scrolled=0;if(tab.url.substringBefore('#')!=next.substringBefore('#'))tab.previewImage=null;tab.resetFeed();tab.sources.clear();tab.cache.clear();tab.generation++}
                 tab.url=next
                 if(next.isBlank())return
                 if(!privateMode&&settings.recordVisit(next))settings.save("history",listOf(next)+settings.values("history"))
@@ -374,10 +395,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val target=validatedUrl(input)?: (if(!input.contains(' ')&&input.contains('.'))validatedUrl("https://"+input)else null)?: settings.searchUrl(engine,input)
         if(!current.privateMode&&settings.searchHistory&&target==settings.searchUrl(engine,input))settings.save("searches",listOf(input)+settings.values("searches"))
         current.surface=TabSurface.WEB
-        current.favicon=null;current.waitingForBridge=false;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.pageTitle="";current.pagePoster=null;current.title="";current.url=target;current.session.loadUri(target);persist()
+        current.favicon=null;current.waitingForBridge=false;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.resetFeed();current.sources.clear();current.cache.clear();current.generation++;current.pageTitle="";current.pagePoster=null;current.title="";current.url=target;current.session.loadUri(target);persist()
     }
-    fun home(){current.surface=TabSurface.HOME;current.waitingForBridge=false;current.title="";current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
-    fun reload(){if(current.waitingForBridge)return;current.loadProgress=4;current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
+    fun home(){current.surface=TabSurface.HOME;current.waitingForBridge=false;current.title="";current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.resetFeed();current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
+    fun reload(){if(current.waitingForBridge)return;current.loadProgress=4;current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.resetFeed();current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
     private var pending:GeckoTab?=null
     private var oldIndex=0
     private var replacement:GeckoTab?=null
@@ -452,8 +473,14 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         if(force){tab.cache.clear();results=emptyList();revision++}
         dialog="Media"
     }
-    val sources=if(dialog=="Media")tab.sources.values.toList() else emptyList()
-    LaunchedEffect(tab,tab.url,dialog,revision,sources){
+    val slots=tab.slots
+    val sources=if(dialog=="Media")tab.sources.values.filter{!tab.feedMode || slots.isEmpty() || it.url in slots || (tab.missingCurrent&&it.kind=="HLS")} else emptyList()
+    fun ordered(items:Collection<MediaLinkResult>):List<MediaLinkResult>{
+        val sorted=items.sortedWith(compareBy<MediaLinkResult>{when(slots[it.url]){0->0;-1->1;-2->2;1->3;2->4;else->5}}
+            .thenByDescending{it.playerFile}.thenByDescending{it.verified}.thenByDescending{it.duration?:0.0})
+        return if(tab.feedMode)sorted.distinctBy{it.url}.take(5) else sorted
+    }
+    LaunchedEffect(tab,tab.url,dialog,revision,sources,slots){
         if(dialog!="Media")return@LaunchedEffect
         val generation=tab.generation
         val observed=sources.filterNot{AdBlock.blocked(it.url,AdBlock.host(tab.url),settings)}
@@ -474,7 +501,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             if(cached!=null)append(cached)
             cached==null
         }
-        results=known.values.sortedWith(compareByDescending<MediaLinkResult>{it.playerFile}.thenByDescending{it.verified}.thenByDescending{it.duration?:0.0})
+        results=ordered(known.values)
         busy=pending.isNotEmpty()
         try{
             for(batch in pending.chunked(settings.choice("parallel","3").toIntOrNull()?.coerceIn(1,4)?:3)){
@@ -485,7 +512,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
                     tab.cache.put(source,result)
                     append(result)
                 }
-                results=known.values.sortedWith(compareByDescending<MediaLinkResult>{it.playerFile}.thenByDescending{it.verified}.thenByDescending{it.duration?:0.0})
+                results=ordered(known.values)
             }
         }finally{busy=false}
     }
@@ -556,7 +583,13 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             if(socialPage(tab.url)&&results.isEmpty()&&!busy)Text("Play the post or open its photo. Available files appear here automatically.")
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                if(tab.missingCurrent)item{Text("Current player has no direct file link. Check available streams or use the site’s download option.")}
                 items(results){item->
+                    when(val slot=slots[item.url]){
+                        null->Unit
+                        0->Text("Now playing",color=MaterialTheme.colorScheme.primary)
+                        else->Text(if(slot<0)"Previous "+(-slot) else "Next "+slot)
+                    }
                     val seconds=item.duration
                     val hint=item.hintSeconds
                     val mismatch=item.inferred&&seconds!=null&&hint!=null&&kotlin.math.abs(seconds-hint)>maxOf(3.0,seconds*.02)
