@@ -76,8 +76,9 @@ class MainActivity : ComponentActivity() {
                 if(externalPage.isNotBlank()){
                     page="Browser";geckoEnabled=true
                     val b=gecko.value
-                    if(b.tabs.count{it.privateMode==b.current.privateMode}<20){
-                        b.newTab(externalPage,privateMode=b.current.privateMode)
+                    val privateLink=b.current.privateMode||settings.flag("privateLinks",false)
+                    if(b.tabs.count{it.privateMode==privateLink}<20){
+                        b.newTab(externalPage,privateMode=privateLink)
                         if(socialPage(externalPage))Toast.makeText(this@MainActivity,"Play the post, then tap the download arrow to see available media",1).show()
                     }else android.widget.Toast.makeText(this@MainActivity,"Close a tab before opening another link",1).show()
                     externalPage=""
@@ -200,7 +201,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when(page) {
-                                "Browser" -> if(geckoEnabled)GeckoBrowserPanel(gecko.value,settings,onPage={page=it},onQuit={browser.clearSites();gecko.value.clearSites();finishAndRemoveTask()},onSettings={page="Settings"},onLegacy={settings.geckoEnabled=false;geckoEnabled=false},onVerifiedDownload={media->queue(media.transferUrl(),direct=media)},onStream={link,title,request->queue(link,title,request)})else BrowserPanel(browser,onDownloads={page="Downloads"},onDownload={queue(it)},onStream={link,title,request->queue(link,title,request)},onSettings={page="Settings"},onVerifiedDownload={media->queue(media.transferUrl(),direct=media)})
+                                "Browser" -> if(geckoEnabled)GeckoBrowserPanel(gecko.value,settings,onPage={page=it},onQuit={gecko.value.quit{finishAndRemoveTask()}},onSettings={page="Settings"},onLegacy={settings.geckoEnabled=false;geckoEnabled=false},onVerifiedDownload={media->queue(media.transferUrl(),direct=media)},onStream={link,title,request->queue(link,title,request)})else BrowserPanel(browser,onDownloads={page="Downloads"},onDownload={queue(it)},onStream={link,title,request->queue(link,title,request)},onSettings={page="Settings"},onVerifiedDownload={media->queue(media.transferUrl(),direct=media)})
                                 "Downloads" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,pendingDownload,{pendingDownload=""},false)}
                                 "Files" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,"",{},true)}
                                 else -> BrowserPreferences(settings,theme,gecko.value,{page="Browser"}, {browser.clearSites();gecko.value.clearSites()}){section->

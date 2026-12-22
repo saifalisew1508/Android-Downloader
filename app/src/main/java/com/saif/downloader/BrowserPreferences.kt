@@ -28,7 +28,7 @@ private val groups=linkedMapOf(
 
 @Composable
 private fun Option(label:String,detail:String="",click:()->Unit){
-    Column(Modifier.fillMaxWidth().clickable(onClick=click).padding(horizontal=18.dp,vertical=15.dp)){
+    Column(Modifier.fillMaxWidth().glassRow().clickable(onClick=click).padding(horizontal=18.dp,vertical=15.dp)){
         Text(label,style=MaterialTheme.typography.bodyLarge)
         if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -68,7 +68,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         "Language"->settings.choice("language","System")
         "HTTPS-Only Mode"->settings.choice("https","Off")
         "Enhanced Tracking Protection"->settings.choice("protection","Standard")
-        "DNS over HTTPS"->Uri.parse(settings.geckoDns).host?:"System DNS"
+        "DNS over HTTPS"->settings.dnsLevel()+ (Uri.parse(settings.geckoDns).host?.let{" · $it"}?:"")
         "Delete browsing data on quit"->if(settings.flag("quit_clear",false))"On" else "Off"
         "Open links in apps"->if(settings.externalApps)"Allow in legacy WebView" else "Off"
         "Notifications"->if(context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())"Allowed" else "Not allowed"
@@ -79,7 +79,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
     }
     @Composable fun toggle(label:String,key:String,default:Boolean=false,save:(Boolean)->Unit={settings.setFlag(key,it)}){
         var checked by remember(key){mutableStateOf(settings.flag(key,default))}
-        Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().glassRow().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
             Text(label,Modifier.weight(1f))
             Switch(checked,{checked=it;save(it)})
         }
@@ -87,7 +87,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
     @Composable fun options(key:String,values:List<String>,default:String=values.first()){
         var current by remember(key){mutableStateOf(settings.choice(key,default))}
         values.forEach{value->
-            Row(Modifier.fillMaxWidth().clickable{
+            Row(Modifier.fillMaxWidth().glassRow().clickable{
                 current=value;settings.choose(key,value);browser.applyPreferences()
             }.padding(horizontal=18.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically){
                 RadioButton(selected=current==value,onClick=null)
@@ -96,6 +96,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
             }
         }
     }
+    if(section=="DNS over HTTPS"){GeckoDnsDialog(browser,settings){back()};return}
     if(sheet=="Extensions"){GeckoExtensions(browser){sheet=""};return}
     GlassHeaderScreen(header={
         Row(Modifier.fillMaxWidth().heightIn(min=62.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -136,14 +137,14 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                                 Option("Open Android default apps","Browser app"){openDefaults(context)}
                             }else if(name=="Remote debugging via USB"){
                                 var debug by remember{mutableStateOf(browser.runtime.settings.getRemoteDebuggingEnabled())}
-                                Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
+                                Row(Modifier.fillMaxWidth().glassRow().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
                                     Text(name,Modifier.weight(1f))
                                     Switch(debug,{debug=it;browser.runtime.settings.setRemoteDebuggingEnabled(it)})
                                 }
                             }else Option(name,detail(name)){
                                 when(name){
                                     "Set as default browser"->defaultBrowser(context)
-                                    "Extensions","DNS over HTTPS"->sheet=name
+                                    "Extensions"->sheet=name
                                     "Notifications"->launch(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                     "Local Network Access / Nearby Devices"->launch(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)
                                     else->section=name
@@ -287,8 +288,11 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                     "Tabs"->{
                         Text("Tab view",Modifier.padding(18.dp))
                         options("tabsLayout",listOf("Grid","List"))
+                        Text("Close inactive tabs when restoring",Modifier.padding(16.dp))
+                        options("expire",listOf("Manually","After one day","After one week","After one month"))
                         toggle("Restore tabs on startup","restore_tabs",true){settings.restoreTabs=it;browser.persist()}
                         toggle("Show tab previews","previews",true)
+                        toggle("Privacy report in tab manager","tabReport",true)
                     }
                     "Page summaries"->{
                         Text("Highlights use sentences from the page on this device. Choose Summarize page in Customize for a toolbar shortcut.",Modifier.padding(18.dp))
@@ -313,19 +317,60 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                     }
                     "Private browsing"->{
                         toggle("Start in a private tab","private_start")
+                        toggle("Open external web links in private tabs","privateLinks")
+                        toggle("Allow screenshots in private tabs","privateScreens")
                         Option("Open private tab","Private tabs are excluded from saved tabs and history"){browser.newTab(privateMode=true);exit()}
                     }
                     "HTTPS-Only Mode"->options("https",listOf("Off","Private tabs","All tabs"))
-                    "Enhanced Tracking Protection"->options("protection",listOf("Standard","Strict","Off"))
+                    "Enhanced Tracking Protection"->{
+                        var mode by remember{mutableStateOf(settings.choice("protection","Standard"))}
+                        fun select(value:String){
+                            if(value!="Off")settings.choose("lastProtection",value)
+                            mode=value;settings.choose("protection",value);browser.applyPreferences()
+                        }
+                        Row(Modifier.fillMaxWidth().glassRow().padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text("Enhanced Tracking Protection",Modifier.weight(1f))
+                            Switch(mode!="Off",{select(if(it)settings.choice("lastProtection","Standard") else "Off")})
+                        }
+                        if(mode!="Off"){
+                            listOf("Standard" to "Block common trackers and isolate cross-site cookies.",
+                                "Strict" to "Also block tracking content, fingerprinting and cryptomining. Some sites may break.",
+                                "Custom" to "Choose categories to block.").forEach{(level,description)->
+                                Row(Modifier.fillMaxWidth().glassRow().clickable{select(level)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+                                    RadioButton(mode==level,null)
+                                    Column(Modifier.padding(start=14.dp)){
+                                        Text(level)
+                                        Text(description,style=MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                            if(mode=="Custom"){
+                                trackerTypes.keys.forEach{name->
+                                    toggle(name,"block_$name",true){settings.setFlag("block_$name",it);browser.applyPreferences()}
+                                }
+                                toggle("Isolate cross-site cookies","isolate",true){settings.setFlag("isolate",it);browser.applyCookies()}
+                            }
+                        }
+                        toggle("Tell websites not to share or sell data","gpc"){settings.setFlag("gpc",it);browser.applyPreferences()}
+                        Text("Reload open pages to apply changes. Extensions can also block content.",Modifier.padding(16.dp))
+                    }
                     "Site settings"->{
                         toggle("Allow cookies","cookies",true){settings.cookies=it;browser.applyCookies()}
                         Option("Clear site storage","Removes cookies and site data, history and open tabs"){confirm=true}
                     }
-                    "Delete browsing data on quit"->toggle("Show Quit and clear data in the browser menu","quit_clear")
+                    "Delete browsing data on quit"->{
+                        toggle("Show Quit and clear data in the browser menu","quit_clear")
+                        Text("Only when you choose Quit in Velox. Applies to Gecko tabs. Saved files stay on your device.",Modifier.padding(16.dp))
+                        toggle("Open tabs","quitTabs",true)
+                        toggle("Browsing and search history","quitHistory",true)
+                        toggle("Cookies and site data","quitCookies",true)
+                        toggle("Cached images and files","quitCache",true)
+                        toggle("Site permissions and settings","quitPermissions",true)
+                    }
                     "Open links in apps"->toggle("Allow external links in legacy WebView","external_apps"){settings.externalApps=it}
                     "Data collection"->Text("History, bookmarks and preferences are stored locally. Searches go to the selected provider. Extensions and filter updates contact their publishers. Downloads use Android networking.",Modifier.padding(18.dp))
                     "About Velox"->{
-                        Text("Velox 0.18.0",Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
+                        Text("Velox "+context.packageManager.getPackageInfo(context.packageName,0).versionName,Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
                         Option("FFmpegKit 6.1.1","LGPL v3 · Source and build information"){browser.newTab("https://github.com/moizhassankh/ffmpeg-kit-android-16KB");exit()}
                         Option("LGPL v3","View license"){browser.newTab("https://www.gnu.org/licenses/lgpl-3.0.html");exit()}
                         Option("Mozilla GeckoView","Mozilla Public License 2.0"){browser.newTab("https://www.mozilla.org/MPL/2.0/");exit()}
@@ -336,5 +381,5 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         }
     }
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Clear data and close tabs?")},confirmButton={TextButton(onClick={confirm=false;clear()}){Text("Clear")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
-    if(sheet=="DNS over HTTPS")GeckoDnsDialog(browser,settings){sheet=""}
+    
 }

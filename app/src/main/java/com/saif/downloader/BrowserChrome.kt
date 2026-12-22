@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.*
@@ -71,10 +72,6 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     var engine by remember(tab){mutableStateOf(settings.defaultEngine(tab.privateMode))}
     var expanded by remember{mutableStateOf(false)}
     var view by remember{mutableStateOf<GeckoView?>(null)}
-    val homeLayer=rememberGraphicsLayer()
-    var origin by remember{mutableStateOf(Offset.Zero)}
-    var extent by remember{mutableStateOf(IntSize.Zero)}
-    val glassMenu=LocalGlass.current&&android.os.Build.VERSION.SDK_INT>=31&&dialog=="Menu"
     fun go(value:String){
         focus.clearFocus()
         browser.navigate(value,engine)
@@ -93,7 +90,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
     LaunchedEffect(tab,tab.url,editing){if(!editing)field=TextFieldValue(tab.url)}
     LaunchedEffect(browser.focusAddress){if(browser.focusAddress&&dialog.isNotEmpty())open("")}
     val allowPreview=settings.flag("previews",true) && !home && !tab.privateMode
-    var reveal by remember(tab,dialog){mutableStateOf(false)}
+    var reveal by remember(dialog){mutableStateOf(false)}
     LaunchedEffect(tab,view,tab.url,tab.captureVersion,allowPreview,dialog=="Tabs"){
         if(dialog=="Tabs")return@LaunchedEffect
         if(!allowPreview)return@LaunchedEffect
@@ -182,16 +179,16 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                         }
                     }
                     BasicTextField(field,{field=it},modifier=Modifier.weight(1f).focusRequester(requester).onFocusChanged{
-                        if(it.isFocused && !editing && address==tab.url)field=field.copy(selection=androidx.compose.ui.text.TextRange(0,address.length))
+                        if(it.isFocused && !editing && address==tab.url)field=TextFieldValue("")
                         editing=it.isFocused
                     },singleLine=true,
                         textStyle=MaterialTheme.typography.bodyLarge.copy(color=if(editing&&address==tab.url)Color(if(dark)0xff87bdff else 0xff125ecc)else colors.onSurface),
                         cursorBrush=SolidColor(colors.primary),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri,imeAction=ImeAction.Go),
                         keyboardActions=KeyboardActions(onGo={go(address)}),
-                        decorationBox={inner->Box{if(address.isEmpty())Text(if(engine=="Google")"Search" else engine,color=colors.onSurfaceVariant,maxLines=1);inner()}})
-                    if(engine=="Google"&&settings.flag("lens",false)&&home&&address.isEmpty())IconButton(onClick={go("https://lens.google.com/")}){Icon(Icons.Default.Search,"Google Lens")}
+                        decorationBox={inner->Box{if(address.isEmpty())Text(if(editing)"Search $engine or type URL" else if(engine=="Google")"Search" else engine,color=colors.onSurfaceVariant,maxLines=1);inner()}})
+                    if(engine=="Google"&&settings.flag("lens",false)&&(home||editing)&&address.isEmpty())IconButton(onClick={go("https://lens.google.com/")}){Icon(Icons.Default.Search,"Google Lens")}
                     if(address.isNotBlank()&&address!=tab.url)TextButton(onClick={go(address)},contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)){Text("Go")}
-                    else if(home&&settings.flag("voice",true))IconButton(onClick={
+                    else if((home||editing)&&settings.flag("voice",true))IconButton(onClick={
                         runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))}
                             .onFailure{android.widget.Toast.makeText(context,"Voice search unavailable",0).show()}
                     }){
@@ -206,7 +203,8 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 }
             }
             val tint=if(tab.privateMode)Color.White else colors.onBackground
-            if(!home&&shortcut!="None")IconButton(modifier=Modifier.width(40.dp),onClick={
+            if(editing)IconButton(onClick={focus.clearFocus();browser.newTab(privateMode=tab.privateMode);browser.focusAddress=true}){Icon(Icons.Default.Add,"New tab",tint=tint)}
+            else if(!home&&shortcut!="None")IconButton(modifier=Modifier.width(40.dp),onClick={
                 when(shortcut){
                     "Share"->share()
                     "Add bookmark"->{settings.save("bookmarks",listOf(tab.url)+settings.values("bookmarks"));android.widget.Toast.makeText(context,"Bookmarked",0).show()}
@@ -225,16 +223,16 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 "Summarize page"->Icons.Default.List
                 else->Icons.Default.Add
             },shortcut,tint=tint)}
-            IconButton(onClick={
+            if(!editing)IconButton(onClick={
                 open("Tabs")
             },modifier=Modifier.width(42.dp).semantics{contentDescription="Tabs"}){
                 Text(browser.tabs.count{it.privateMode==tab.privateMode}.toString(),Modifier.border(1.8.dp,tint,RoundedCornerShape(6.dp)).padding(horizontal=7.dp),color=tint,style=MaterialTheme.typography.labelLarge)
             }
-            IconButton(modifier=Modifier.width(36.dp),onClick={open("Menu")}){Icon(Icons.Default.MoreVert,"Browser menu",tint=tint)}
+            if(!editing)IconButton(modifier=Modifier.width(36.dp),onClick={open("Menu")}){Icon(Icons.Default.MoreVert,"Browser menu",tint=tint)}
         }
     }
     @Composable fun results(){
-        if(editing&&dialog.isEmpty())Suggestions(browser,settings,engine,address.takeUnless{it==tab.url}.orEmpty(),{go(it)},{focus.clearFocus()})
+        if(editing&&dialog.isEmpty())Box(Modifier.fillMaxSize().background(colors.background).clickable{focus.clearFocus()}){Suggestions(browser,settings,engine,address,{go(it)},{focus.clearFocus()}){field=TextFieldValue(it,androidx.compose.ui.text.TextRange(it.length))}}
     }
     Column(Modifier.fillMaxSize().background(backdrop)){
         if(!hidden&&settings.flag("tabBar",false)){
@@ -244,7 +242,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 }
             }
         }
-        if(!bottom){bar();results()}
+        if(!bottom)bar()
         if(dialog=="Find in page"){
             var query by remember{mutableStateOf("")}
             DisposableEffect(tab){onDispose{tab.session.finder.clear()}}
@@ -255,11 +253,8 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             }
             BackHandler{open("")}
         }
-        Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned{origin=it.positionOnScreen();extent=it.size}){
-            if(home)Box(if(glassMenu)Modifier.fillMaxSize().drawWithContent{
-                homeLayer.record{this@drawWithContent.drawContent()}
-                drawLayer(homeLayer)
-            }else Modifier.fillMaxSize()){StartPage(browser,settings,dialog,open)}
+        Box(Modifier.weight(1f).fillMaxWidth()){
+            if(home)Box(Modifier.fillMaxSize()){StartPage(browser,settings,dialog,open)}
             else{
                 val domain=Uri.parse(tab.url).host.orEmpty().lowercase()
                 val fill=settings.flag("autofill",true)&&(!tab.privateMode||settings.flag("privateFill",false))&&domain.isNotBlank()&&
@@ -300,35 +295,20 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                 PageProgress(tab,Modifier.align(Alignment.TopCenter))
                 if(tab.sources.isNotEmpty()&&settings.flag("floating",true))MediaHandle(tab.sources.size){open("Find media")}
             }
+            results()
         }
-        if(bottom){results();bar()}
+        if(bottom)bar()
         if(!hidden&&!editing&&settings.choice("layoutBar","Simple")=="Expanded"){
             Row(Modifier.fillMaxWidth().background(colors.surface),horizontalArrangement=Arrangement.SpaceEvenly){
                 IconButton(onClick={tab.session.goBack()},enabled=tab.back){Icon(Icons.Default.ArrowBack,"Back")}
                 IconButton(onClick={tab.session.goForward()},enabled=tab.forward){Icon(Icons.Default.ArrowForward,"Forward")}
                 IconButton(onClick={browser.home()}){Icon(Icons.Default.Home,"Home")}
                 IconButton(onClick={browser.reload()},enabled=!home){Icon(Icons.Default.Refresh,"Reload")}
-                IconButton(onClick={open("Downloads")}){Icon(Icons.Default.KeyboardArrowDown,"Downloads")}
+                IconButton(onClick={open("Downloads")}){DownloadGlyph(colors.onSurface)}
             }
         }
     }
-    if(dialog=="Menu"){
-        var backdrop by remember(tab,tab.url,extent,glassMenu){mutableStateOf<Backdrop?>(null)}
-        LaunchedEffect(tab,tab.url,extent,glassMenu,view){
-            if(!glassMenu||extent.width<=0||extent.height<=0)return@LaunchedEffect
-            val at=origin
-            val bounds=extent
-            if(home){
-                withFrameNanos{}
-                runCatching{homeLayer.toImageBitmap()}.getOrNull()?.let{backdrop=Backdrop(it,at,bounds)}
-            }else if(!tab.privateMode&&settings.flag("previews",true)){
-                view?.capturePixels()?.accept({bmp->
-                    if(bmp!=null)backdrop=Backdrop(bmp.asImageBitmap(),at,bounds)
-                },{})
-            }
-        }
-        CompositionLocalProvider(LocalBackdrop provides backdrop){BrowserMenu(browser,settings,open)}
-    }
+    if(dialog=="Menu")BrowserMenu(browser,settings,open)
 
 }
 
@@ -427,7 +407,7 @@ private fun MediaHandle(count:Int,onClick:()->Unit){
         val h=(constraints.maxHeight-radius).coerceAtLeast(1f)
         Box(contentAlignment=Alignment.Center,modifier=Modifier.offset{IntOffset((x*w).roundToInt(),(y*h).roundToInt())}.size(58.dp)
             .pointerInput(w,h){detectDragGestures{change,delta->change.consume();x=(x+delta.x/w).coerceIn(0f,1f);y=(y+delta.y/h).coerceIn(0f,1f)}}
-            .glassMotion().lens(29,Color(0xff078cda),.85f,6).clickable(onClick=onClick).semantics{contentDescription="Find media"}){
+            .glassMotion().lens(29,Color(0xff0577c8),.78f,6).clickable(onClick=onClick).semantics{contentDescription="Find media"}){
             BadgedBox(badge={Badge{Text(count.toString())}}){Canvas(Modifier.size(27.dp)){
                 val pen=2.2.dp.toPx()
                 fun stroke(x:Float,y:Float,u:Float,v:Float)=drawLine(Color.White,androidx.compose.ui.geometry.Offset(size.width*x,size.height*y),androidx.compose.ui.geometry.Offset(size.width*u,size.height*v),pen,StrokeCap.Round)
@@ -446,7 +426,17 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
     var list by remember{mutableStateOf(settings.choice("tabsLayout","Grid")=="List")}
     val colors=MaterialTheme.colorScheme
     BackHandler{if(search){search=false;filter=""}else close()}
-    Scaffold(containerColor=colors.background,contentWindowInsets=WindowInsets(0,0,0,0),bottomBar={
+    val undo=browser.undoKey
+    DisposableEffect(privateMode){onDispose{browser.dismissUndo()}}
+    LaunchedEffect(undo,privateMode){
+        if(undo!=null){kotlinx.coroutines.delay(4500);browser.dismissUndo()}
+    }
+    Scaffold(snackbarHost={
+        if(undo!=null)key(undo){
+            Snackbar(modifier=Modifier.padding(12.dp).sideDismiss{browser.dismissUndo()},
+                action={TextButton(onClick={browser.undoClose()}){Text("UNDO",color=colors.inversePrimary)}}){Text("Tab closed")}
+        }
+    },containerColor=colors.background,contentWindowInsets=WindowInsets(0,0,0,0),bottomBar={
         Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween){
             Surface(shape=CircleShape,color=colors.surfaceVariant){
                 Row{
@@ -484,7 +474,7 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
             LazyVerticalGrid(if(list)GridCells.Fixed(1)else GridCells.Adaptive(148.dp),verticalArrangement=Arrangement.spacedBy(14.dp),horizontalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(16.dp)){
                 items(visible,key={it.previewKey}){item->
                     val active=item==browser.current
-                    Surface(onClick={browser.activate(item);close()},shape=RoundedCornerShape(16.dp),border=if(active)BorderStroke(3.dp,colors.primary)else null,color=colors.surface,shadowElevation=2.dp){
+                    Surface(onClick={browser.activate(item);close()},modifier=Modifier.sideDismiss{browser.closeTab(browser.tabs.indexOf(item),true)},shape=RoundedCornerShape(16.dp),border=if(active)BorderStroke(3.dp,colors.primary)else null,color=colors.surface,shadowElevation=2.dp){
                         Column{
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 val domain=Uri.parse(item.url).host.orEmpty().removePrefix("www.")
@@ -492,7 +482,7 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
                                     Text(item.title.ifBlank{item.pageTitle.ifBlank{domain.ifBlank{if(item.surface==TabSurface.HOME)"New tab" else "Opening page…"}}},maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
                                     if(domain.isNotBlank())Text(domain,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                                 }
-                                IconButton(onClick={browser.closeTab(browser.tabs.indexOf(item))}){Icon(Icons.Default.Close,"Close tab",Modifier.size(18.dp))}
+                                IconButton(onClick={browser.closeTab(browser.tabs.indexOf(item),true)}){Icon(Icons.Default.Close,"Close tab",Modifier.size(18.dp))}
                             }
                             if(!list)Box(Modifier.fillMaxWidth().aspectRatio(1.06f).background(colors.background),contentAlignment=Alignment.Center){
                                 val image=item.previewImage
@@ -515,7 +505,7 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
                         }
                     }
                 }
-                if(!privateMode&&settings.flag("protection_button",true))item(span={GridItemSpan(maxLineSpan)}){
+                if(!privateMode&&settings.flag("tabReport",true))item(span={GridItemSpan(maxLineSpan)}){
                     Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){TextButton(onClick={open("Protection")}){Icon(Icons.Default.Lock,null,Modifier.size(16.dp));Text("  Privacy report")}}
                 }
             }
@@ -545,7 +535,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
     @Composable fun RowScope.action(icon:ImageVector,name:String,enabled:Boolean=true,click:()->Unit){
         Column(Modifier.weight(1f).glassMotion().clickable(enabled=enabled,onClick=click).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
             val tint=if(enabled)colors.onSurface else colors.onSurface.copy(alpha=.38f)
-            Icon(icon,null,tint=tint)
+            if(name=="Downloads")DownloadGlyph(tint)else Icon(icon,null,tint=tint)
             Spacer(Modifier.height(5.dp))
             Text(name,style=MaterialTheme.typography.labelSmall,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
@@ -565,7 +555,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
             if(name=="More")Icon(if(more)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
         }
     }
-    ModalBottomSheet(onDismissRequest={open("")},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=if(LocalBackdrop.current!=null)colors.background.copy(alpha=.78f)else colors.background){
+    ModalBottomSheet(onDismissRequest={open("")},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=colors.background){
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=10.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             if(!site&&!context.getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))Row(Modifier.fillMaxWidth().glassMotion().lens(24).clickable{open("");defaultBrowser(context)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
                 Column(Modifier.weight(1f)){
@@ -686,4 +676,24 @@ private fun takeTabPreview(view:GeckoView,tab:GeckoTab,browser:GeckoBrowser,done
             }
         },{done()})
     }.onFailure{done()}
+}
+
+@Composable private fun Modifier.sideDismiss(dismiss:()->Unit):Modifier{
+    var offset by remember{mutableFloatStateOf(0f)}
+    val trigger by rememberUpdatedState(dismiss)
+    return graphicsLayer{translationX=offset}.pointerInput(Unit){
+        detectHorizontalDragGestures(onDragCancel={offset=0f},onDragEnd={
+            val close=shouldDismiss(offset,size.width)
+            offset=0f
+            if(close)trigger()
+        }){change,dx->change.consume();offset+=dx}
+    }
+}
+
+@Composable private fun DownloadGlyph(color:Color){
+    Canvas(Modifier.size(24.dp).semantics{contentDescription="Downloads"}){
+        fun line(x:Float,y:Float,u:Float,v:Float)=drawLine(color,Offset(x,y)*size.width,Offset(u,v)*size.width,2.dp.toPx(),StrokeCap.Round)
+        line(.5f,.12f,.5f,.65f);line(.27f,.44f,.5f,.68f);line(.73f,.44f,.5f,.68f)
+        line(.15f,.72f,.15f,.88f);line(.15f,.88f,.85f,.88f);line(.85f,.88f,.85f,.72f)
+    }
 }

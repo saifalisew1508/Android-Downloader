@@ -46,7 +46,7 @@ class AppSettings(context: Context) {
         set(v){prefs.edit().putString("gecko_dns",v).apply()}
     var restoreTabs:Boolean
         get()=flag("restore_tabs",true)
-        set(v){setFlag("restore_tabs",v);if(!v){save("tabs",emptyList());save("gecko_tabs",emptyList());save("gecko_labels",emptyList())}}
+        set(v){setFlag("restore_tabs",v);if(!v){save("tabs",emptyList());save("gecko_tabs",emptyList());save("gecko_labels",emptyList());save("gecko_times",emptyList())}}
     var externalApps:Boolean
         get()=flag("external_apps",false)
         set(v)=setFlag("external_apps",v)
@@ -382,7 +382,7 @@ private fun StoredToggle(title:String,description:String,initial:Boolean,save:(B
 
 @Composable
 private fun PreferenceRow(title:String,description:String,checked:Boolean,onChange:(Boolean)->Unit) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().glassRow().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {Text(title,style=MaterialTheme.typography.titleMedium);if(description.isNotBlank())Text(description,style=MaterialTheme.typography.bodySmall)}
         Switch(checked=checked,onCheckedChange=onChange)
     }

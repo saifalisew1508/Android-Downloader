@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -50,6 +52,7 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
     var previewImage by mutableStateOf<android.graphics.Bitmap?>(null)
     var waitingForBridge=false
     var generation=0
+    var lastUse=System.currentTimeMillis()
     var loadProgress by mutableIntStateOf(100)
     var captureVersion by mutableIntStateOf(0)
     var snapshotSerial=0L
@@ -101,13 +104,21 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         if(index>=0){selected=index;persist()}
     }
     init{
-        applyDns(settings.geckoDns);applyCookies();applyPreferences()
+        applyDns(settings.geckoDns,settings.dnsLevel(),settings.values("dnsExceptions"));applyPreferences()
         val urls=if(settings.restoreTabs)settings.values("gecko_tabs").filter{validatedUrl(it)!=null}.take(20)else emptyList()
-        if(urls.isEmpty())newTab()else urls.forEach{newTab(it)}
-        if(settings.restoreTabs){
-            val labels=settings.values("gecko_labels")
-            tabs.forEachIndexed{i,t->labels.getOrNull(i)?.substringAfter('|',"")?.let{t.title=it}}
+        val labels=settings.values("gecko_labels")
+        val times=settings.values("gecko_times")
+        val now=System.currentTimeMillis()
+        val days=when(settings.choice("expire","Manually")){"After one day"->1;"After one week"->7;"After one month"->30;else->0}
+        urls.forEachIndexed{i,url->
+            val stamp=times.getOrNull(i)?.substringAfter('|')?.toLongOrNull()?:now
+            if(keepRestoredTab(i,days,now,stamp)){
+                newTab(url)
+                tabs.last().lastUse=stamp
+                tabs.last().title=labels.getOrNull(i)?.substringAfter('|',"").orEmpty()
+            }
         }
+        if(tabs.isEmpty())newTab()
         selected=0
         if(settings.flag("private_start",false))newTab(privateMode=true)
         else if(urls.isNotEmpty()&&settings.flag("home_start",false))newTab()
@@ -132,7 +143,14 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     }
     fun applyPreferences(){
         val protection=settings.choice("protection","Standard")
-        runtime.settings.contentBlocking.setAntiTracking(if(protection=="Strict")ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.DEFAULT)
+        runtime.settings.contentBlocking.setAntiTracking(when(protection){
+            "Off"->ContentBlocking.AntiTracking.NONE
+            "Strict"->ContentBlocking.AntiTracking.STRICT
+            "Custom"->trackerTypes.entries.fold(0){mask,(name,bit)->if(settings.flag("block_$name",true))mask or bit else mask}
+            else->ContentBlocking.AntiTracking.DEFAULT
+        })
+        runtime.settings.setGlobalPrivacyControl(settings.flag("gpc",false))
+        applyCookies()
         tabs.forEach{it.session.settings.setUseTrackingProtection(protection!="Off")}
         runtime.settings.setAllowInsecureConnections(when(settings.choice("https","Off")){
             "All tabs"->GeckoRuntimeSettings.HTTPS_ONLY
@@ -146,18 +164,55 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val locale=settings.choice("language","System")
         runtime.settings.setLocales(if(locale=="System")null else arrayOf(locale))
     }
-    fun applyDns(endpoint:String){
-        if(endpoint.isBlank())runtime.settings.setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_DISABLED)
-        else{
-            require(validatedUrl(endpoint)!=null&&endpoint.startsWith("https://")){"Enter an HTTPS resolver URL"}
-            runtime.settings.setTrustedRecursiveResolverUri(endpoint)
-            runtime.settings.setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_ONLY)
+    fun applyDns(endpoint:String,level:String,exceptions:List<String>){
+        val manual=level=="Increased"||level=="Max"
+        val url=endpoint.trim()
+        if(manual)require(validatedUrl(url)!=null && url.startsWith("https://") && '#' !in url){"Enter an HTTPS resolver URL"}
+        runtime.settings.apply{
+            setTrustedRecursiveResolverExcludedDomains(exceptions)
+            setTrustedRecursiveResolverUri(if(manual)url else "")
+            setTrustedRecursiveResolverMode(when(level){
+                "Default"->GeckoRuntimeSettings.TRR_MODE_OFF
+                "Increased"->GeckoRuntimeSettings.TRR_MODE_FIRST
+                "Max"->GeckoRuntimeSettings.TRR_MODE_ONLY
+                else->GeckoRuntimeSettings.TRR_MODE_DISABLED
+            })
+            setDohAutoselectEnabled(level=="Default")
         }
-        settings.geckoDns=endpoint
+        settings.geckoDns=if(manual)url else ""
+        settings.choose("dnsLevel",level)
+        settings.save("dnsExceptions",exceptions)
     }
-    fun applyCookies(){runtime.settings.contentBlocking.setCookieBehavior(if(settings.cookies)ContentBlocking.CookieBehavior.ACCEPT_ALL else ContentBlocking.CookieBehavior.ACCEPT_NONE)}
+    fun applyCookies(){
+        val mode=when{
+            !settings.cookies->ContentBlocking.CookieBehavior.ACCEPT_NONE
+            settings.choice("protection","Standard")=="Off"->ContentBlocking.CookieBehavior.ACCEPT_ALL
+            settings.choice("protection","Standard")=="Custom" && !settings.flag("isolate",true)->ContentBlocking.CookieBehavior.ACCEPT_ALL
+            else->ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS
+        }
+        runtime.settings.contentBlocking.setCookieBehavior(mode)
+        runtime.settings.contentBlocking.setCookieBehaviorPrivateMode(mode)
+    }
+    fun quit(finish:()->Unit){
+        if(settings.flag("quitTabs",true)){
+            settings.save("gecko_tabs",emptyList());settings.save("gecko_labels",emptyList());settings.save("gecko_times",emptyList())
+            initializing=true
+        }else persist()
+        if(settings.flag("quitHistory",true)){
+            settings.save("history",emptyList());settings.save("searches",emptyList());closedTabs.clear()
+        }
+        var flags=0L
+        if(settings.flag("quitCookies",true))flags=flags or StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.DOM_STORAGES or StorageController.ClearFlags.AUTH_SESSIONS
+        if(settings.flag("quitCache",true))flags=flags or StorageController.ClearFlags.ALL_CACHES
+        if(settings.flag("quitPermissions",true))flags=flags or StorageController.ClearFlags.SITE_SETTINGS
+        if(flags==0L)finish() else runtime.storageController.clearData(flags).accept({finish()},{
+            initializing=false
+            android.widget.Toast.makeText(context,"Could not clear all selected data. Please retry.",1).show()
+        })
+    }
     fun clearCookies(){runtime.storageController.clearData(StorageController.ClearFlags.COOKIES)}
     fun clearSites(){
+        dismissUndo()
         attachment?.discardBody();attachment=null
         runtime.storageController.clearData(StorageController.ClearFlags.SITE_DATA)
         settings.save("gecko_tabs",emptyList());settings.save("gecko_labels",emptyList());settings.save("history",emptyList());settings.save("searches",emptyList())
@@ -165,8 +220,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     }
     fun persist(){
         if(closed || initializing || !settings.restoreTabs)return
+        tabs.getOrNull(selected)?.lastUse=System.currentTimeMillis()
         val normal=tabs.filter{!it.privateMode}.sortedByDescending{it===tabs.getOrNull(selected)}
         settings.save("gecko_tabs",normal.map{it.url})
+        settings.save("gecko_times",normal.filter{validatedUrl(it.url)!=null}.mapIndexed{i,t->"$i|"+t.lastUse})
         settings.save("gecko_labels",normal.filter{validatedUrl(it.url)!=null}.mapIndexed{i,t->"$i|"+t.title.take(120)})
     }
     private fun attachBridge(tab:GeckoTab,ext:WebExtension){
@@ -321,13 +378,44 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     }
     fun home(){current.surface=TabSurface.HOME;current.waitingForBridge=false;current.title="";current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
     fun reload(){if(current.waitingForBridge)return;current.loadProgress=4;current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
-    fun closeTab(index:Int){
+    private var pending:GeckoTab?=null
+    private var oldIndex=0
+    private var replacement:GeckoTab?=null
+    var undoKey by mutableStateOf<String?>(null)
+        private set
+    fun dismissUndo(){
+        pending?.session?.close()
+        pending=null;replacement=null;undoKey=null
+    }
+    fun undoClose(){
+        val old=pending?:return
+        if(tabs.count{it.privateMode==old.privateMode}>=20)return
+        val extra=replacement
+        pending=null;replacement=null;undoKey=null
+        tabs.add(oldIndex.coerceIn(0,tabs.size),old)
+        selected=tabs.indexOf(old)
+        if(extra!=null && extra in tabs && extra.url.isBlank()){
+            tabs.remove(extra);addons.forget(extra.session);extra.session.close()
+            selected=tabs.indexOf(old)
+        }
+        if(!old.privateMode)closedTabs.remove(old.url)
+        addons.attach(old.session)
+        persist()
+    }
+    fun closeTab(index:Int,allowUndo:Boolean=false){
         val old=tabs.getOrNull(index)?:return
+        if(allowUndo)dismissUndo()
         val active=current
+        val count=tabs.size
         if(active===old&&tabs.none{it!==old&&it.privateMode==old.privateMode})newTab(privateMode=old.privateMode)
         if(!old.privateMode&&settings.historyEnabled&&validatedUrl(old.url)!=null){
             closedTabs.remove(old.url);closedTabs.add(0,old.url)
             if(closedTabs.size>20)closedTabs.removeAt(20)
+        }
+        if(allowUndo){
+            pending=old;oldIndex=index;undoKey=old.previewKey
+            if(tabs.size>count)replacement=current
+            controller.setTabActive(old.session,false)
         }
         // GeckoView releases its previous session when selection is updated.
         val keep=current
@@ -337,16 +425,23 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             tabs.indices.filter{tabs[it].privateMode==old.privateMode}.minByOrNull{kotlin.math.abs(it-index)}
                 ?:index.coerceAtMost(tabs.lastIndex)
         }else tabs.indexOf(keep)
-        android.os.Handler(android.os.Looper.getMainLooper()).post{old.session.close()}
+        if(!allowUndo)android.os.Handler(android.os.Looper.getMainLooper()).post{old.session.close()}
         persist()
     }
-    fun close(){closed=true;addons.close();handler.removeCallbacks(startWaiting);attachment?.discardBody();attachment=null;fileScope.coroutineContext[kotlinx.coroutines.Job]?.cancel();tabs.forEach{it.session.close()};tabs.clear();controller.setPromptDelegate(null)}
+    fun close(){dismissUndo();closed=true;addons.close();handler.removeCallbacks(startWaiting);attachment?.discardBody();attachment=null;fileScope.coroutineContext[kotlinx.coroutines.Job]?.cancel();tabs.forEach{it.session.close()};tabs.clear();controller.setPromptDelegate(null)}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)->Unit,onQuit:()->Unit,onSettings:()->Unit,onLegacy:()->Unit,onVerifiedDownload:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit){
     val tab=browser.current
+    val hostWindow=(LocalContext.current as? android.app.Activity)?.window
+    DisposableEffect(tab.privateMode,hostWindow){
+        val secure=android.view.WindowManager.LayoutParams.FLAG_SECURE
+        val added=tab.privateMode && !settings.flag("privateScreens",false) && ((hostWindow?.attributes?.flags?:0) and secure)==0
+        if(added)hostWindow?.addFlags(secure)
+        onDispose{if(added)hostWindow?.clearFlags(secure)}
+    }
     LaunchedEffect(tab){browser.loadRestored(tab);browser.tabs.forEach{browser.controller.setTabActive(it.session,it==tab)}}
     var dialog by remember(tab){mutableStateOf("")}
     var preview by remember(tab){mutableStateOf<MediaLinkResult?>(null)}
@@ -428,11 +523,24 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             Text("Privacy report",style=MaterialTheme.typography.headlineSmall,modifier=Modifier.padding(12.dp))
             Text("Tracking protection · "+settings.choice("protection","Standard"))
             Text("HTTPS-Only Mode · "+settings.choice("https","Off"))
-            Text("Secure DNS · "+(android.net.Uri.parse(settings.geckoDns).host?:"System"))
+            Text("Secure DNS · "+settings.dnsLevel())
+            if(tab.url.isNotBlank()){
+                var report by remember(tab,tab.url){mutableStateOf("Reading blocking log…")}
+                LaunchedEffect(tab,tab.url){
+                    browser.runtime.contentBlockingController.getLog(tab.session).accept({entries->
+                        val blocked=entries.orEmpty().mapNotNull{entry->
+                            val count=entry.blockingData.filter{it.blocked}.sumOf{it.count}
+                            if(count>0)entry.origin to count else null
+                        }
+                        report="Blocked events · "+blocked.sumOf{it.second}+"\n"+blocked.joinToString("\n"){it.first+" · "+it.second}
+                    },{report="Blocking log unavailable"})
+                }
+                Text(report,Modifier.heightIn(max=210.dp).verticalScroll(rememberScrollState()),style=MaterialTheme.typography.bodySmall)
+            }
             TextButton(onClick={dialog="";browser.startSection="Enhanced Tracking Protection";onSettings()}){Text("Manage protection")}
         }
     }
-    if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""},containerColor=MaterialTheme.colorScheme.background.copy(alpha=if(LocalGlass.current).91f else 1f),sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
+    if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""},containerColor=MaterialTheme.colorScheme.background,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
         Column(Modifier.fillMaxWidth().padding(16.dp)){
             Text("Media",style=MaterialTheme.typography.headlineSmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){

@@ -1,6 +1,8 @@
 package com.saif.downloader
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.*
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -190,16 +192,73 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
 @Composable
 fun GeckoDnsDialog(browser:GeckoBrowser,settings:AppSettings,onClose:()->Unit){
     val providers=linkedMapOf("System DNS" to "","Cloudflare" to "https://cloudflare-dns.com/dns-query","Google" to "https://dns.google/dns-query","AdGuard" to "https://dns.adguard-dns.com/dns-query","Quad9" to "https://dns.quad9.net/dns-query")
-    var endpoint by remember{mutableStateOf(settings.geckoDns)}
+    var level by remember{mutableStateOf(settings.dnsLevel())}
+    var endpoint by remember{mutableStateOf(settings.geckoDns.ifBlank{providers.getValue("Cloudflare")})}
     var other by remember{mutableStateOf(endpoint !in providers.values)}
     var error by remember{mutableStateOf("")}
-    androidx.compose.material3.AlertDialog(onDismissRequest=onClose,title={Text("Secure DNS")},text={
-        Column{
-            Text("Encrypted browser DNS. System downloads use Android DNS separately.",style=MaterialTheme.typography.bodySmall)
-            providers.forEach{(title,url)->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(!other&&endpoint==url,{other=false;endpoint=url});Text(title)}}
-            Row(verticalAlignment=Alignment.CenterVertically){RadioButton(other,{other=true;endpoint=""});Text("Other")}
-            if(other)OutlinedTextField(endpoint,{endpoint=it},label={Text("HTTPS resolver URL")},singleLine=true)
-            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+    var exceptions by remember{mutableStateOf(settings.values("dnsExceptions"))}
+    var domain by remember{mutableStateOf("")}
+    androidx.activity.compose.BackHandler(onBack=onClose)
+    Surface(Modifier.fillMaxSize()){
+        Column(Modifier.fillMaxSize()){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                IconButton(onClick=onClose){Icon(Icons.Default.ArrowBack,"Back")}
+                Text("DNS over HTTPS",Modifier.weight(1f),fontSize=21.sp)
+                TextButton(onClick={runCatching{
+                    require(domain.isBlank()){"Add or clear the domain first"}
+                    browser.applyDns(endpoint,level,exceptions);onClose()
+                }.onFailure{error=it.message?:"Invalid resolver"}}){Text("Apply")}
+            }
+            if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)){
+                Text("Applies to Velox web pages. Downloads use Android networking.",Modifier.padding(10.dp))
+                listOf("Default" to "Gecko checks your network and region to decide when to use secure DNS.",
+                    "Increased" to "Try the selected provider first. Fall back to system DNS if needed.",
+                    "Max" to "Use only the chosen provider. Pages may fail when it is unavailable.",
+                    "Off" to "Use system DNS.").forEach{(mode,desc)->
+                    Row(Modifier.fillMaxWidth().glassRow().clickable{level=mode}.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+                        RadioButton(level==mode,null)
+                        Column(Modifier.padding(start=14.dp)){
+                            Text(if(mode=="Off")mode else "$mode Protection")
+                            Text(desc,style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if(level=="Increased"||level=="Max"){
+                    Text("Provider",Modifier.padding(12.dp))
+                    providers.filterValues{it.isNotEmpty()}.forEach{(title,url)->
+                        Row(Modifier.fillMaxWidth().clickable{other=false;endpoint=url}.padding(13.dp)){
+                            RadioButton(!other&&endpoint==url,null);Text(title,Modifier.padding(start=12.dp))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().clickable{if(!other)endpoint="";other=true}.padding(13.dp)){
+                        RadioButton(other,null);Text("Custom provider",Modifier.padding(start=12.dp))
+                    }
+                    if(other)OutlinedTextField(endpoint,{endpoint=it},label={Text("HTTPS resolver URL")},singleLine=true)
+                }
+                Text("Exceptions",Modifier.padding(12.dp))
+                Text("These domains use system DNS, even in Max mode.")
+                OutlinedTextField(domain,{domain=it;error=""},label={Text("Domain")},singleLine=true)
+                TextButton(onClick={
+                    val host=domain.trim().lowercase()
+                    if(host.isEmpty() || host.any{it !in "abcdefghijklmnopqrstuvwxyz0123456789.-"} ||
+                        !validDnsException(host) || exceptions.size>=100)error="Enter a valid domain (limit 100)"
+                    else{exceptions=(exceptions+host).distinct();domain="";error=""}
+                }){Text("Add exception")}
+                exceptions.forEach{h->TextButton(onClick={exceptions=exceptions-h}){Text("Remove · $h")}}
+            }
         }
-    },confirmButton={Button(onClick={runCatching{browser.applyDns(endpoint);onClose()}.onFailure{error=it.message?:"Invalid resolver"}}){Text("Apply")}},dismissButton={TextButton(onClick=onClose){Text("Cancel")}})
+    }
 }
+
+internal fun AppSettings.dnsLevel()=choice("dnsLevel",if(geckoDns.isBlank())"Default" else "Max")
+
+internal val trackerTypes=linkedMapOf(
+    "Advertising" to ContentBlocking.AntiTracking.AD,
+    "Analytics" to ContentBlocking.AntiTracking.ANALYTIC,
+    "Social trackers" to ContentBlocking.AntiTracking.SOCIAL,
+    "Tracking content" to ContentBlocking.AntiTracking.CONTENT,
+    "Cryptominers" to ContentBlocking.AntiTracking.CRYPTOMINING,
+    "Fingerprinters" to ContentBlocking.AntiTracking.FINGERPRINTING,
+    "Email trackers" to ContentBlocking.AntiTracking.EMAIL
+)

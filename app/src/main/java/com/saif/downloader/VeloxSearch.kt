@@ -1,6 +1,12 @@
 package com.saif.downloader
 
 import android.net.Uri
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -45,7 +51,7 @@ private fun providerTerms(engine:String,term:String):List<String>{
 }
 
 @Composable
-internal fun Suggestions(browser:GeckoBrowser,s:AppSettings,engine:String,input:String,go:(String)->Unit,close:()->Unit){
+internal fun Suggestions(browser:GeckoBrowser,s:AppSettings,engine:String,input:String,go:(String)->Unit,close:()->Unit,edit:(String)->Unit){
     val tab=browser.current
     val term=input.trim()
     val normal=!tab.privateMode
@@ -68,28 +74,65 @@ internal fun Suggestions(browser:GeckoBrowser,s:AppSettings,engine:String,input:
         (history+bookmarks).mapNotNull{Uri.parse(it).host}
             .firstOrNull{it.removePrefix("www.").startsWith(term,true)}?.let{rows["https://"+it]="Complete URL"}
     }
-    if(term.isEmpty()&&copied!=null)rows[copied]="Clipboard"
+    
     if(term.isNotEmpty()&&s.flag("suggestTabs",true)){
         browser.tabs.filter{it!=tab&&it.privateMode==tab.privateMode&&it.url.isNotEmpty()&&(it.url.contains(term,true)||it.title.contains(term,true))}.take(3).forEach{rows[it.url]="Switch to tab"}
     }
     if(normal){
-        fun add(key:String,name:String){s.values(key).filter{it.contains(term,true)}.take(3).forEach{rows.putIfAbsent(it,name)}}
+        fun add(key:String,name:String){s.values(key).filter{it.contains(term,true)}.take(if(term.isBlank())100 else 5).forEach{rows.putIfAbsent(it,name)}}
         if(s.flag("recent",true)&&s.searchHistory)add("searches","Recent")
         if(term.isNotEmpty()&&s.flag("suggestBookmarks",true))add("bookmarks","Bookmark")
         if(term.isNotEmpty()&&s.flag("suggestHistory",true)&&s.historyEnabled)add("history","History")
     }
     remote.forEach{rows.putIfAbsent(it,if(term.isEmpty())"Trending · India" else engine)}
-    if(rows.isNotEmpty())Column(Modifier.fillMaxWidth().heightIn(max=230.dp).background(MaterialTheme.colorScheme.surface).verticalScroll(rememberScrollState())){
-        rows.forEach{(url,type)->
-            Row(Modifier.fillMaxWidth().clickable{
+    val context=LocalContext.current
+    var showLink by remember{mutableStateOf(false)}
+    LazyColumn(Modifier.fillMaxWidth().padding(6.dp)){
+        if(term.isEmpty()){
+            if(tab.url.isNotEmpty())item{
+                Row(Modifier.fillMaxWidth().glassRow().padding(8.dp),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f).clickable{edit(tab.url)}){
+                        Text(tab.title.ifBlank{"Current page"},maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text(Uri.parse(tab.url).host.orEmpty(),maxLines=1,color=MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick={context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT,tab.url),"Share"))}){Icon(Icons.Default.Share,"Share")}
+                    IconButton(onClick={clipboard.setText(androidx.compose.ui.text.AnnotatedString(tab.url))}){Icon(Icons.Default.List,"Copy URL")}
+                    IconButton(onClick={edit(tab.url)}){Icon(Icons.Default.Edit,"Edit URL")}
+                }
+            }
+            if(copied!=null)item{
+                Row(Modifier.fillMaxWidth().glassRow().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(if(showLink)copied else "Link you copied",Modifier.weight(1f).clickable{edit(copied)},maxLines=2)
+                    TextButton(onClick={showLink=!showLink}){Text(if(showLink)"Hide" else "Show")}
+                }
+            }
+            if(normal&&s.flag("shortcuts_visible",true))item{
+                Row(Modifier.horizontalScroll(rememberScrollState())){
+                    s.values("shortcuts").forEach{url->
+                        val host=Uri.parse(url).host.orEmpty()
+                        Column(Modifier.width(88.dp).clickable{go(url)}.padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                            Box(Modifier.size(48.dp).lens(24),contentAlignment=Alignment.Center){
+                                coil.compose.AsyncImage("https://$host/favicon.ico",host,Modifier.size(26.dp))
+                            }
+                            Text(host.removePrefix("www.").substringBefore("."),maxLines=1,style=MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            if(rows.containsValue("Recent"))item{Text("Recent searches",Modifier.padding(15.dp))}
+        }
+        items(rows.toList(),key={it.first}){(url,type)->
+            Row(Modifier.fillMaxWidth().glassRow().clickable{
                 if(type=="Switch to tab"){
                     val index=browser.tabs.indexOfFirst{it.url==url&&it.privateMode==tab.privateMode&&it!==tab}
                     close()
                     if(index>=0){browser.selected=index;browser.persist()}
                 }else go(url)
-            }.padding(horizontal=14.dp,vertical=12.dp)){
+            }.padding(horizontal=14.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically){
+                if(type=="Recent")Icon(Icons.Default.Refresh,null,Modifier.padding(end=10.dp))
                 Text(url,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                Text(type,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
+                if(type!="Recent")Text(type,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
+                IconButton(onClick={edit(url)}){Text("↖",style=MaterialTheme.typography.titleLarge)}
             }
         }
     }

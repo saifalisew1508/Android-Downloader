@@ -68,7 +68,7 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
     val dark=tint.luminance()<.38f
     val depth=LocalOptics.current.depth/100f
     val image=LocalBackdrop.current
-    val useLens=image!=null&&Build.VERSION.SDK_INT>=31
+    val useLens=Build.VERSION.SDK_INT>=31 && (image!=null || elevation>=4)
     var location by remember{mutableStateOf(Offset.Zero)}
     var bounds by remember{mutableStateOf(IntSize.Zero)}
     val layer=if(useLens)rememberGraphicsLayer()else null
@@ -86,18 +86,28 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
             val px=(.35f+depth*2f).dp.toPx()
             val rim=Stroke(px)
             onDrawWithContent{
-                if(layer!=null&&image!=null&&size.minDimension>0f){
-                    val shift=image.origin-location
+                if(layer!=null&&size.minDimension>0f){
                     layer.renderEffect=effect
                     layer.record{
                         drawRect(tint)
-                        translate(shift.x,shift.y){drawImage(image.bitmap,dstSize=image.bounds)}
+                        if(image!=null){
+                            val shift=image.origin-location
+                            translate(shift.x,shift.y){drawImage(image.bitmap,dstSize=image.bounds)}
+                        }else{
+                            drawRect(Brush.linearGradient(listOf(Color.White.copy(alpha=.55f),Color.Transparent,Color.Black.copy(alpha=.24f),Color.Transparent,Color.Cyan.copy(alpha=.25f)),Offset.Zero,Offset(size.width,size.height)))
+                        }
                     }
                     drawLayer(layer)
                 }
-                drawRect(tint.copy(alpha=if(useLens).52f else opacity))
+                drawRect(tint.copy(alpha=if(useLens).37f else opacity))
                 drawRect(shine,alpha=depth)
                 drawRect(foot,alpha=depth)
+                if(r>0f && depth>0f){
+                    val width=minOf(r*.55f,(2f+depth*6f).dp.toPx())
+                    drawRoundRect(edge,cornerRadius=CornerRadius(r),style=Stroke(width),alpha=depth*.24f)
+                    drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha=.12f*depth),Color.Transparent),
+                        Offset(size.width*.2f,0f),size.width.coerceAtLeast(1f)*.56f))
+                }
                 drawContent()
                 if(size.minDimension>px)drawRoundRect(edge,Offset(px/2,px/2),Size(size.width-px,size.height-px),CornerRadius((r-px/2).coerceAtLeast(0f)),style=rim,alpha=depth)
             }
@@ -114,35 +124,15 @@ fun GlassPanel(modifier:Modifier=Modifier,radius:Int=20,content:@Composable BoxS
 // Record only Compose content, never read website pixels or capture the display.
 @Composable
 internal fun GlassHeaderScreen(header:@Composable ()->Unit,body:@Composable ColumnScope.(Modifier)->Unit){
-    if(!LocalGlass.current || Build.VERSION.SDK_INT<31){
-        Column(Modifier.fillMaxSize()){
-            Box(if(LocalGlass.current)Modifier.padding(8.dp).lens(28) else Modifier.fillMaxWidth()){header()}
-            body(Modifier)
-        }
-    }else RefractedHeader(header,body)
-}
-
-@androidx.annotation.RequiresApi(31)
-@Composable
-private fun RefractedHeader(header:@Composable ()->Unit,body:@Composable ColumnScope.(Modifier)->Unit){
-    val scene=rememberGraphicsLayer()
-    var dimensions by remember{mutableStateOf(IntSize.Zero)}
-    val density=androidx.compose.ui.platform.LocalDensity.current
-    val effect=glassEffect(dimensions,29)
-    val glass=MaterialTheme.colorScheme.surface
-    Box(Modifier.fillMaxSize()){
-        Column(Modifier.fillMaxSize().drawWithContent{
-            scene.record{this@drawWithContent.drawContent()}
-            drawLayer(scene)
-        }){
-            body(Modifier.padding(top=with(density){dimensions.height.toDp()}+16.dp))
-        }
-        Box(Modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(29.dp))){
-            Box(Modifier.matchParentSize().graphicsLayer{renderEffect=effect}.drawBehind{translate(-8.dp.toPx(),-8.dp.toPx()){drawLayer(scene)}})
-            Box(Modifier.fillMaxWidth().onSizeChanged{dimensions=it}.lens(29,glass,.72f,0)){header()}
-        }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)){
+        Box(if(LocalGlass.current)Modifier.padding(8.dp).lens(28) else Modifier.fillMaxWidth()){header()}
+        body(Modifier)
     }
 }
+
+@Composable
+internal fun Modifier.glassRow():Modifier = if(!LocalGlass.current)this else
+    padding(horizontal=9.dp,vertical=4.dp).glassMotion().lens(23,MaterialTheme.colorScheme.surfaceVariant,.48f,4)
 
 // Track the touch in the initial pass so normal clicks, scrolling and dragging keep ownership.
 @Composable
@@ -168,8 +158,8 @@ internal fun Modifier.glassMotion():Modifier{
         }
     }.graphicsLayer{
         val p=pressure.value
-        scaleX=1f-.035f*p
-        scaleY=1f-.073f*p
+        scaleX=1f+.021f*p
+        scaleY=1f-.044f*p
         rotationY=(point.x/size.width.coerceAtLeast(1f)-.5f)*5f*p
         rotationX=(.5f-point.y/size.height.coerceAtLeast(1f))*6f*p
         cameraDistance=22*density
