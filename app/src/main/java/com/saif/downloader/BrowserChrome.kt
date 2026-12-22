@@ -292,7 +292,10 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                     },
                     onRelease={it.leaveToolbar={};it.beforeSwitch();it.releaseSession();if(view===it)view=null})
                 PageProgress(tab,Modifier.align(Alignment.TopCenter))
-                if(settings.flag("floating",true)&&tab.url.startsWith("http"))MediaHandle(if(tab.feedMode)tab.slots.size else tab.sources.size){open("Find media")}
+                if(settings.flag("floating",true)&&tab.videoPresent&&tab.url.startsWith("http")){
+                    val available=tab.sources.values.count{it.kind=="Video" || it.kind=="HLS"}
+                    if(available>0)MediaHandle(if(tab.feedMode)tab.slots.size else available){open("Find media")}
+                }
             }
             results()
         }

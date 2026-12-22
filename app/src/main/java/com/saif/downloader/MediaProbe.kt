@@ -86,6 +86,8 @@ object MediaProbe {
             var document:String?=null
             try{
                 if(c.responseCode !in listOf(200,206))return fail(mediaHttpFailure(c.responseCode))
+                if(c.responseCode==206 && fullFileRange(c.getHeaderField("Content-Range"))==null)
+                    return fail("Only a partial response was available")
                 val type=c.contentType?.substringBefore(';')?.trim()
                 val stream=item.kind in listOf("HLS","DASH") || mimeKind(type) in listOf("HLS","DASH")
                 val hasMetadata=item.playback && item.height!=null && item.duration!=null && item.kind=="Video"
@@ -115,6 +117,21 @@ object MediaProbe {
                     duration=item.duration?:mp4?.duration,width=item.width?:mp4?.width,height=item.height?:mp4?.height,
                     verified=kind in listOf("Video","Audio")||(kind=="Image"&&item.kind=="Image"),finalUrl=c.url.toString(),failure=null)
             }finally{c.disconnect()}
+            if(item.request.directPair){
+                val track=item.request.audioTrack?:return fail("Missing audio track")
+                if(result.kind!="Video"||result.mime!="video/mp4")return fail("Invalid MP4 video track")
+                val audio=open(track,"GET",item.request)?:return fail("No audio response")
+                try{
+                    if(audio.responseCode !in listOf(200,206))return fail(mediaHttpFailure(audio.responseCode))
+                    if(audio.responseCode==206 && fullFileRange(audio.getHeaderField("Content-Range"))==null)
+                        return fail("Only a partial audio track was available")
+                    val prefix=ByteArray(12)
+                    java.io.DataInputStream(audio.inputStream).use{it.readFully(prefix)}
+                    if(detectSignature(prefix,prefix.size)!="video/mp4")return fail("Invalid MP4 audio track")
+                    val audioLength=audio.contentLengthLong
+                    result=result.copy(bytes=result.bytes?.takeIf{audioLength>0}?.plus(audioLength))
+                }finally{audio.disconnect()}
+            }
             if(result.kind in listOf("HLS","DASH")){
                 val raw=document?.let{it to (result.finalUrl?:result.url)}?:manifest(result.finalUrl?:result.url,item.request)
                 val meta=raw?.let{(text,base)->if(result.kind=="HLS")parseHls(text,base)else parseDash(text,base)}

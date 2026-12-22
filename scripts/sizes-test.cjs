@@ -23,3 +23,18 @@ handlers.remove(7);
 assert.equal(await query("cdn"),null);
 console.log("Lengths, redirects, partial ranges, tab isolation, encoding and eviction passed");
 })();
+
+(async()=>{
+ const checkMedia=["https://cdn.test/manifest","https://cdn.test/play","https://cdn.test/segment1.mp4","https://cdn.test/post"];
+ for(const [i,url] of checkMedia.entries()){
+   handlers.headers({url,requestId:url,tabId:14,frameId:2,method:i===3?"POST":"GET",type:"xmlhttprequest",
+     statusCode:200,responseHeaders:[{name:"content-type",value:i?"video/mp4":"application/vnd.apple.mpegurl"}]});
+ }
+ const query=(id,frameId)=>handlers.read({checkMedia},{tab:{id},frameId});
+ assert.equal((await query(14,2)).map(x=>x.type).join(","),"HLS,Video");
+ assert.equal((await query(14,3)).length,0);
+ assert.equal((await query(7,2)).length,0);
+ handlers.remove(14);
+ assert.equal((await query(14,2)).length,0);
+ console.log("XHR manifest and video MIME, segment exclusions and frame isolation passed");
+})();

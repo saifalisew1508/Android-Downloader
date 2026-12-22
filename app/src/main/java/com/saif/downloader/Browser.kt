@@ -52,12 +52,13 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import org.json.JSONArray
+import org.json.JSONObject
 import org.json.JSONTokener
 
 private data class Tab(val id:Int,val url:String)
 
 class BrowserSession(private val context:Context,private val settings:AppSettings) {
+    fun floatingEnabled()=settings.flag("floating",true)
     fun parallelChecks()=settings.choice("parallel","3").toIntOrNull()?.coerceIn(1,4)?:3
     private val restored=if(settings.restoreTabs)settings.values("tabs").filter{validatedUrl(it)!=null}.take(20)else emptyList()
     private var nextId=maxOf(1,restored.size)
@@ -105,7 +106,8 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
         if(token==pageToken())probes.getOrPut(token.first){PageProbeCache()}.put(source,result)
     }
     fun clearProbes(){probes[current]?.clear()}
-    fun mediaCount():Int=playback[current]?.size?.takeIf{it>0}?:observed[current]?.let{set->synchronized(set){set.count{isVideoRequest(it)}}}?:0
+    private var visibleVideoTab:Int?=null
+    fun mediaCount():Int=if(visibleVideoTab!=current)0 else playback[current]?.size?.takeIf{it>0}?:observed[current]?.let{set->synchronized(set){set.count{isVideoRequest(it)}}}?:0
     fun adAllowed():Boolean=settings.values("ad_exceptions").contains(AdBlock.host(url))
     fun toggleSiteAds(){val host=AdBlock.host(url);if(host.isBlank())return;val list=settings.values("ad_exceptions");settings.save("ad_exceptions",if(host in list)list-host else list+host);reload()}
 
@@ -223,12 +225,20 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
         active.evaluateJavascript("""
             (() => {
               const picks=[];
+              let visible=false;
               const scan=(doc,depth)=>{
                 if(depth>3)return;
                 const meta=k=>doc.querySelector('meta[property="'+k+'"],meta[name="'+k+'"]')?.content||'';
                 doc.querySelectorAll('video,audio').forEach(e=>{
                   if(e.readyState<1||e.mediaKeys)return;
                   const src=e.currentSrc;
+                  if(e.tagName==='VIDEO'&&!e.ended&&!e.srcObject&&src&&!e.closest('[data-ad-slot],[data-ad-client],.video-ad,.ad-container')){
+                    const box=e.getBoundingClientRect();
+                    const viewport=doc.defaultView;
+                    const area=Math.max(0,Math.min(box.right,viewport.innerWidth)-Math.max(box.left,0))*
+                      Math.max(0,Math.min(box.bottom,viewport.innerHeight)-Math.max(box.top,0));
+                    if(area>18000&&viewport.getComputedStyle(e).visibility!=='hidden')visible=true;
+                  }
                   if(!src||!/^https?:/i.test(src))return;
                   const r=e.getBoundingClientRect();
                   const area=Math.max(0,r.width)*Math.max(0,r.height);
@@ -260,12 +270,14 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
               if(top&&!top.thumbnail&&!top.frame&&top.ogImage&&top.duration>=60){
                 try{top.thumbnail=new URL(top.ogImage,document.baseURI).href;}catch(x){}
               }
-              return JSON.stringify(picks);
+              return JSON.stringify({visible,picks});
             })()
         """.trimIndent()){result->
             if(closed||current!=tab||(generations[tab]?:0)!=generation){onResult();return@evaluateJavascript}
             runCatching {
-                val arr=JSONArray(JSONTokener(result).nextValue() as String)
+                val snapshot=JSONObject(JSONTokener(result).nextValue() as String)
+                visibleVideoTab=if(snapshot.optBoolean("visible"))tab else null
+                val arr=snapshot.getJSONArray("picks")
                 val history=playback.getOrPut(tab){linkedMapOf()}
                 for(i in 0 until arr.length()){
                     val obj=arr.getJSONObject(i)
@@ -320,7 +332,7 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
     val clipboard=LocalClipboardManager.current
     val focus=androidx.compose.ui.platform.LocalFocusManager.current
     val url=browser.url
-    var mediaCount by remember {mutableIntStateOf(0)}
+    var mediaCount by remember(url,browser.activeId) {mutableIntStateOf(0)}
     val scope=rememberCoroutineScope()
     LaunchedEffect(url,browser.activeId){while(true){if(url.isNotBlank())browser.capturePlayback{mediaCount=browser.mediaCount()};delay(1100)}}
     fun detect(force:Boolean=false){
@@ -347,10 +359,10 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
                 for(group in raw.chunked(browser.parallelChecks())){
                     if(token!=browser.pageToken()||dialog!="Media")break
                     checked+=verify(group).filter{it.verified||it.playback}
-                    if(token==browser.pageToken())candidates=checked.toList()
+                    if(token==browser.pageToken())candidates=groupSources(checked)
                 }
                 if(token==browser.pageToken()){
-                    candidates=checked.distinctBy{Triple(it.finalUrl?:it.url,it.width,it.height)}
+                    candidates=groupSources(checked).distinctBy{Triple(it.finalUrl?:it.url,it.width,it.height)}
                         .sortedWith(compareByDescending<MediaLinkResult>{it.playback}
                             .thenByDescending{it.duration?:0.0}.thenByDescending{it.verified})
                 }
@@ -413,7 +425,7 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
                 val density=LocalDensity.current
                 val maxX=with(density){(maxWidth-60.dp).coerceAtLeast(0.dp).toPx()}
                 val maxY=with(density){(maxHeight-60.dp).coerceAtLeast(0.dp).toPx()}
-                Box(Modifier.offset{IntOffset((fractionX*maxX).roundToInt(),(fractionY*maxY).roundToInt())}
+                if(browser.floatingEnabled() && mediaCount>0)Box(Modifier.offset{IntOffset((fractionX*maxX).roundToInt(),(fractionY*maxY).roundToInt())}
                     .size(60.dp).pointerInput(maxX,maxY){
                         detectDragGestures{change,amount->
                             change.consume()
@@ -569,7 +581,7 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
             }
             Text(sourceLink.substringBefore("?").substringBefore("#"),Modifier.fillMaxWidth().clickable{showLink=true}.padding(vertical=8.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(enriched.verified && !enriched.isProtected && enriched.mime?.startsWith("text/html")!=true && enriched.kind in listOf("Video","Audio","HLS","DASH")) {
-                OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null)enriched.copy(url=quality.url) else enriched.copy(url=enriched.transferUrl()))},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
+                OutlinedButton(onClick={onPreview(if(enriched.kind=="HLS"&&quality?.url!=null&&quality.audioUrl==null)enriched.copy(url=quality.url) else enriched.copy(url=enriched.transferUrl()))},modifier=Modifier.fillMaxWidth()){Text("Preview media")}
             }
             when {
                 enriched.playerFile&&!enriched.isProtected&&!enriched.live -> {
@@ -584,8 +596,16 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                 enriched.isProtected -> Text("Protected or encrypted stream · not downloadable.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="DASH" -> Text("DASH merging is not yet supported.",style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="HLS" && enriched.live -> Text("Live stream saving is not supported.",style=MaterialTheme.typography.bodySmall)
-                enriched.kind=="HLS" && enriched.requiresMuxer -> Text("Separate audio/video tracks require a muxer.",style=MaterialTheme.typography.bodySmall)
-                enriched.kind=="HLS" -> Button(onClick={onStream(quality?.url?:enriched.transferUrl(),enriched.title.ifBlank{"Video"}+(quality?.label?.let{" "+it}?:""),enriched.request)},modifier=Modifier.fillMaxWidth(),enabled=enriched.verified){Text("Download "+(quality?.label?:"video"))}
+                quality?.audioMissing==true -> Text("Missing audio playlist for this quality. Choose another quality.")
+                enriched.kind=="HLS" || enriched.request.directPair -> {
+                    val paired=quality?.audioUrl!=null || enriched.request.directPair
+                    Button(onClick={
+                        val request=if(enriched.request.directPair)enriched.request else enriched.request.copy(audioTrack=quality?.audioUrl)
+                        onStream(quality?.url?:enriched.transferUrl(),enriched.title.ifBlank{"Video"}+(quality?.label?.let{" "+it}?:""),request)
+                    },modifier=Modifier.fillMaxWidth()){
+                        Text("Download "+(quality?.label?:"video")+if(paired)" · MP4 with audio" else "")
+                    }
+                }
                 enriched.mime?.startsWith("text/html")==true -> Text("This link points to a webpage, not a media file.",style=MaterialTheme.typography.bodySmall)
                 else -> Button(onClick={onDownload(enriched)},modifier=Modifier.fillMaxWidth()){Text("Download file")}
             }

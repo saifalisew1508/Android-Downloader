@@ -1,6 +1,6 @@
 # Velox • Android and iOS
 
-[Versioned downloads and changelogs](https://github.com/saifalisew1508/Android-Downloader/releases) · [Play Store preparation](PLAY-STORE.md)
+[Versioned downloads and changelogs](https://github.com/saifalisew1508/Velox/releases) · [Play Store preparation](PLAY-STORE.md)
 
 Versioned GitHub downloads start with [0.24.0](releases/0.24.0.md). Select a release for a particular version. The Android APKs are test builds. The Play bundle filename records its signing status. GitHub publishing does not submit to a store.
 
@@ -22,7 +22,7 @@ Media candidates include HTML media elements, alternate sources and observed res
 
 The GeckoView browser opens with a compact toolbar, selectable search provider, editable shortcuts and separate private tabs. Open the three-dot menu for downloads and settings. Use Extensions for signed Mozilla add-ons or More → Secure DNS for browser DNS. The Passwords shortcut opens Android settings. Firefox account sync is not integrated.
 
-Play a permitted video, then tap the movable media button. Observed qualities are retained in each page session. Successful and failed probes are cached until reload, navigation or Rescan. Media discovery ignores recognized ad containers and blocked domains. Direct downloads and clear muxed VOD HLS are supported. Separate-track DASH, live or protected streams and server-denied downloads are not supported. Local MP4 conversion depends on device codecs.
+Play a permitted video, then tap the movable media button. Observed qualities are retained in each page session. Successful and failed probes are cached until reload, navigation or Rescan. Media discovery ignores recognized ad containers and blocked domains. Direct downloads and clear VOD HLS are supported, including separate audio groups on Android. Separate-track DASH, live or protected streams and server-denied downloads are not supported. Local MP4 conversion depends on device codecs.
 
 ### Build and test
 

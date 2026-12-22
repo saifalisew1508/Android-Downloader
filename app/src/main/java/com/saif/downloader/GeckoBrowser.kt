@@ -47,10 +47,12 @@ class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean
     var back by mutableStateOf(false)
     var forward by mutableStateOf(false)
     var videoPresent by mutableStateOf(false)
+    var playerSeconds by mutableStateOf<Double?>(null)
+    var playerPage:String?=null
     var feedMode by mutableStateOf(false)
     var missingCurrent by mutableStateOf(false)
     var slots by mutableStateOf<Map<String,Int>>(emptyMap())
-    fun resetFeed(){videoPresent=false;feedMode=false;missingCurrent=false;slots=emptyMap()}
+    fun resetFeed(){playerSeconds=null;playerPage=null;videoPresent=false;feedMode=false;missingCurrent=false;slots=emptyMap()}
     val sources=mutableStateMapOf<String,MediaLinkResult>()
     internal val cache=PageProbeCache()
     var desktop by mutableStateOf(false)
@@ -252,7 +254,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 val info=message.optJSONObject("windowInfo")
                 if(info!=null){
                     val top=info.optString("page").substringBefore("#")==tab.url.substringBefore("#")
-                    if(top || !tab.videoPresent || info.optBoolean("feed")){
+                    val visible=info.optBoolean("video")
+                    if((visible && (top || !tab.videoPresent)) || tab.playerPage==page || (!tab.videoPresent && top)){
+                        tab.playerPage=if(visible)page else null
+                        tab.playerSeconds=info.optDouble("seconds").takeIf{visible&&it.isFinite()&&it>0}
                         tab.videoPresent=info.optBoolean("video")
                         tab.feedMode=info.optBoolean("feed")&&tab.videoPresent
                         tab.missingCurrent=info.optBoolean("missing")
@@ -275,12 +280,18 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     val secs=item.optDouble("duration").takeIf{it.isFinite()&&it>0}
                     val frame=item.optString("frame").takeIf{it.startsWith("data:image/jpeg;base64,")&&it.length<80000}
                     val poster=validatedUrl(item.optString("poster"))
-                    val media=MediaLinkResult(link,type,bytes=item.optLong("bytes").takeIf{it>0},inferred=item.optBoolean("inferred"),hintSeconds=item.optDouble("hintSeconds").takeIf{it.isFinite()&&it>0},title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500)))
+                    val audio=validatedUrl(item.optString("audioTrack"))?.takeIf{
+                        item.optBoolean("published") && type=="Video" &&
+                            Uri.parse(it).host?.endsWith(".googlevideo.com")==true &&
+                            Uri.parse(link).host?.endsWith(".googlevideo.com")==true
+                    }
+                    val media=MediaLinkResult(link,type,published=item.optBoolean("published"),bytes=item.optLong("bytes").takeIf{it>0},inferred=item.optBoolean("inferred"),hintSeconds=item.optDouble("hintSeconds").takeIf{it.isFinite()&&it>0},title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500),audio,audio!=null))
                     val key=link+":"+(height?:0)
                     // Replace the early no-metadata observation rather than duplicating it.
                     val previous=tab.sources[key]?:if(height!=null)tab.sources.remove(link+":0") else null
                     if(height==null&&tab.sources.values.any{it.url==link&&it.height!=null})continue
                     if(!media.playback&&tab.sources[key]?.playback==true)continue
+                    if(previous?.published==true&&!media.published&&!media.playback)continue
                     val merged=if(previous==null)media else media.copy(
                         bytes=media.bytes?:previous.bytes,title=media.title.takeUnless{it==mediaFileTitle(link)}?:previous.title,
                         thumbnail=poster?:previous.thumbnail,thumbnailFrame=frame?:previous.thumbnailFrame)
@@ -474,13 +485,26 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         dialog="Media"
     }
     val slots=tab.slots
-    val sources=if(dialog=="Media")tab.sources.values.filter{!tab.feedMode || slots.isEmpty() || it.url in slots || (tab.missingCurrent&&it.kind=="HLS")} else emptyList()
+    val secondsNow=tab.playerSeconds
+    val sources=if(dialog=="Media")tab.sources.values.filter{
+        !tab.feedMode || slots.isEmpty() || it.url in slots || (tab.missingCurrent && it.kind in listOf("HLS","Video"))
+    } else emptyList()
     fun ordered(items:Collection<MediaLinkResult>):List<MediaLinkResult>{
-        val sorted=items.sortedWith(compareBy<MediaLinkResult>{when(slots[it.url]){0->0;-1->1;-2->2;1->3;2->4;else->5}}
-            .thenByDescending{it.playerFile}.thenByDescending{it.verified}.thenByDescending{it.duration?:0.0})
+        val grouped=groupSources(items)
+        val slotOrder=mapOf(0 to 0,-1 to 1,-2 to 2,1 to 3,2 to 4)
+        val sorted=grouped.sortedWith(compareBy<MediaLinkResult>{
+            when{
+                slots[it.url]==0 -> 0
+                tab.missingCurrent && it.published && it.verified -> 1
+                tab.missingCurrent && it.verified && it.kind=="HLS" && it.variants.isNotEmpty() &&
+                    secondsNow!=null && it.duration!=null && kotlin.math.abs(it.duration-secondsNow)<1.5 -> 2
+                else -> 3+(slots[it.url]?.let{slot->slotOrder[slot]}?:5)
+            }
+        }.thenByDescending{it.playerFile||it.verified}.thenByDescending{it.variants.isNotEmpty()}
+            .thenByDescending{it.height?:0}.thenByDescending{it.duration?:0.0})
         return if(tab.feedMode)sorted.distinctBy{it.url}.take(5) else sorted
     }
-    LaunchedEffect(tab,tab.url,dialog,revision,sources,slots){
+    LaunchedEffect(tab,tab.url,dialog,revision,sources,slots,secondsNow){
         if(dialog!="Media")return@LaunchedEffect
         val generation=tab.generation
         val observed=sources.filterNot{AdBlock.blocked(it.url,AdBlock.host(tab.url),settings)}
@@ -571,7 +595,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         Column(Modifier.fillMaxWidth().padding(16.dp)){
             Text("Media",style=MaterialTheme.typography.headlineSmall)
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(if(busy)"Checked ${results.size} of ${sources.size} sources"else if(results.isEmpty())browser.bridgeStatus+". Play a video first."else "Player · ${results.count{it.playerFile}}    Verified · ${results.count{it.verified}}",Modifier.weight(1f))
+                Text(if(busy)"Checking media…"else if(results.isEmpty() && tab.videoPresent)"Player detected · no direct file or supported playlist found"else if(results.isEmpty())browser.bridgeStatus+". Play a video first."else "Player · ${results.count{it.playerFile}}    Verified · ${results.count{it.verified}}",Modifier.weight(1f))
                 if(!busy)TextButton(onClick={find(true)}){Text("Rescan")}
             }
             if(!busy&&results.isNotEmpty()&&results.none{it.verified||it.playerFile}){
@@ -580,13 +604,13 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
                     TextButton(onClick={dialog="";results=emptyList();browser.reload()}){Text("Refresh page")}
                 }else Text("No downloadable source verified.",style=MaterialTheme.typography.bodySmall)
             }
-            if(socialPage(tab.url)&&results.isEmpty()&&!busy)Text("Play the post or open its photo. Available files appear here automatically.")
+            if(!tab.videoPresent&&socialPage(tab.url)&&results.isEmpty()&&!busy)Text("Play the post or open its photo. Available files appear here automatically.")
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                if(tab.missingCurrent)item{Text("Current player has no direct file link. Check available streams or use the site’s download option.")}
+                if(tab.missingCurrent&&!busy&&results.isEmpty())item{Text("This player may use separate fragments or restricted media. Try the site’s download option.")}
                 items(results){item->
                     when(val slot=slots[item.url]){
-                        null->Unit
+                        null->if(item.published)Text("Current post",color=MaterialTheme.colorScheme.primary) else Unit
                         0->Text("Now playing",color=MaterialTheme.colorScheme.primary)
                         else->Text(if(slot<0)"Previous "+(-slot) else "Next "+slot)
                     }

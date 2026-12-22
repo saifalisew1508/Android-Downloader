@@ -180,17 +180,27 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 if(glass.value){
                     val optics=LocalOptics.current
                     val api=android.os.Build.VERSION.SDK_INT
+                    Box(Modifier.fillMaxWidth().padding(vertical=8.dp).glassMotion().lens(30).padding(18.dp),
+                        contentAlignment=Alignment.Center){Text("Velox  ·  Glass preview",style=MaterialTheme.typography.titleMedium)}
                     Text("Blur · "+optics.blur.toInt()+" dp")
                     Slider(value=optics.blur,onValueChange={optics.blur=it.toInt().toFloat()},valueRange=0f..24f,steps=23,
                         enabled=api>=31,onValueChangeFinished={settings.choose("glassBlur",optics.blur.toInt().toString())})
                     Text("Refraction · "+optics.refraction.toInt()+"%")
                     Slider(value=optics.refraction,onValueChange={optics.refraction=it.toInt().toFloat()},valueRange=0f..100f,
                         enabled=api>=33,onValueChangeFinished={settings.choose("glassBend",optics.refraction.toInt().toString())})
-                    Text("Edge depth · "+optics.depth.toInt()+"%")
+                    Text("Edge thickness · "+(optics.edge.toInt()/10f)+" dp")
+                    Slider(value=optics.edge,onValueChange={optics.edge=it.toInt().toFloat()},valueRange=0f..35f,steps=34,
+                        onValueChangeFinished={settings.choose("glassEdge",optics.edge.toInt().toString())})
+                    Text("Glass depth · "+optics.depth.toInt()+"%")
                     Slider(value=optics.depth,onValueChange={optics.depth=it.toInt().toFloat()},valueRange=0f..100f,
                         onValueChangeFinished={settings.choose("glassDepth",optics.depth.toInt().toString())})
+                    Text("Shine · "+optics.shine.toInt()+"%")
+                    Slider(value=optics.shine,onValueChange={optics.shine=it.toInt().toFloat()},valueRange=0f..100f,
+                        onValueChangeFinished={settings.choose("glassShine",optics.shine.toInt().toString())})
                     if(api<33)Text("Blur requires Android 12. Refraction requires Android 13.",style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={
+                        optics.shine=65f;optics.edge=10f
+                        settings.choose("glassEdge","10");settings.choose("glassShine","65")
                         optics.blur=6f;optics.refraction=65f;optics.depth=50f;settings.choose("glassDepth","50")
                         settings.choose("glassBlur","6");settings.choose("glassBend","65")
                     }){Text("Reset glass effects")}
@@ -241,7 +251,7 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                     Text("Default download location")
                     Text(destination,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
                 }
-                StoredToggle("Floating download button","Show when media is detected",settings.flag("floating",true)){settings.setFlag("floating",it)}
+                StoredToggle("Floating download button","Show on visible videos with detected media",settings.flag("floating",true)){settings.setFlag("floating",it)}
                 HorizontalDivider()
                 StoredToggle("Show download details","Show transfer size and file type",settings.downloadDetails){settings.downloadDetails=it}
                 StoredToggle("Enable download history","Keep completed entries in Transfers; saved files remain accessible",settings.downloadHistory){settings.downloadHistory=it}
@@ -338,7 +348,7 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS))}.onFailure{notice="VPN settings unavailable"}}){Text("Open Android VPN settings")}
             }
             "Feedback"->{
-                TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/saifalisew1508/Android-Downloader/issues/new")))}}){Text("Feedback")}
+                TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/saifalisew1508/Velox/issues/new")))}}){Text("Feedback")}
             }
         }
         if(notice.isNotEmpty())Text(notice)

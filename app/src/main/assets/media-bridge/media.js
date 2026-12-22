@@ -60,8 +60,76 @@
     }
     return found;
   }
+  // Only consume complete URLs explicitly published for this post. Never execute page scripts.
+  let lastPost='', postRows=[], lastCheck=-Infinity;
+  function publishedSources(){
+    const url=new URL(document.baseURI);
+    const youtube=/(^|\.)youtube\.com$/.test(url.hostname);
+    const instagram=/(^|\.)instagram\.com$/.test(url.hostname);
+    const post=youtube ? (url.searchParams.get('v')||url.pathname.match(/^\/(?:shorts|embed)\/([\w-]+)/)?.[1])
+      : instagram && url.pathname.match(/\/(?:reel|p|tv)\/([\w-]+)/)?.[1];
+    if(!post)return [];
+    const time=Date.now();
+    if(url.href===lastPost&&(postRows.length||time-lastCheck<5000))return postRows;
+    lastPost=url.href;lastCheck=time;postRows=[];
+    function safe(raw,domain){
+      try{
+        const link=new URL(raw);
+        return link.protocol==='https:'&&!link.username&&!link.password&&domain.test(link.hostname)&&
+          !link.searchParams.has('range') ? link.href:'';
+      }catch{return ''}
+    }
+    function readPlayer(data){
+      if(data?.videoDetails?.videoId!==post || data.playabilityStatus?.status!=='OK' || data.videoDetails.isLiveContent)return;
+      const streams=data.streamingData;
+      if(!streams||streams.drmFamilies?.length)return;
+      const cdn=/(^|\.)googlevideo\.com$/;
+      const direct=f=>f&&!f.signatureCipher&&!f.cipher&&!f.drmFamilies?.length&&!f.licenseInfos?.length&&safe(f.url,cdn);
+      const details={title:data.videoDetails.title,duration:Number(data.videoDetails.lengthSeconds)||null};
+      const playlist=safe(streams.hlsManifestUrl,cdn);
+      if(playlist)postRows.push({...details,url:playlist,type:'HLS'});
+      if(Array.isArray(streams.formats))for(const f of streams.formats){
+        const url=direct(f);
+        if(url&&/^video\/(mp4|webm)/.test(f.mimeType))postRows.push({...details,url,width:f.width,height:f.height});
+      }
+      const adaptive=Array.isArray(streams.adaptiveFormats)?streams.adaptiveFormats.filter(direct):[];
+      const sound=adaptive.filter(f=>/^audio\/mp4/.test(f.mimeType)&&(!f.audioTrack||f.audioTrack.audioIsDefault))
+        .sort((a,b)=>b.bitrate-a.bitrate)[0];
+      if(sound)for(const f of adaptive.filter(f=>/^video\/mp4/.test(f.mimeType)).sort((a,b)=>b.height-a.height)){
+        if(postRows.some(row=>row.height===f.height))continue;
+        postRows.push({...details,url:direct(f),audioTrack:direct(sound),width:f.width,height:f.height});
+      }
+    }
+    let budget=12000;
+    function visit(node,depth){
+      if(!node||typeof node!=='object'||depth>22||--budget<=0)return;
+      if(youtube&&node.streamingData)readPlayer(node);
+      if(instagram&&(node.code===post||node.shortcode===post)){
+        const cdn=/(^|\.)(cdninstagram\.com|fbcdn\.net)$/;
+        for(const f of [{url:node.video_url},...(Array.isArray(node.video_versions)?node.video_versions:[])]){
+          const url=safe(f?.url,cdn);
+          if(url)postRows.push({url,width:f.width,height:f.height});
+        }
+      }
+      for(const child of Object.values(node))if(budget>0)visit(child,depth+1);
+    }
+    let remaining=4500000;
+    for(const script of document.querySelectorAll('script:not([src])')){
+      const raw=script.textContent;
+      if(!raw||raw.length>remaining)continue;
+      remaining-=raw.length;
+      if(!raw.includes(post)||!/(streamingData|video_versions|video_url)/.test(raw))continue;
+      try{
+        const assignment=youtube&&raw.match(/^(?:\s*var\s+)?ytInitialPlayerResponse\s*=\s*/);
+        const json=assignment?raw.slice(assignment[0].length).replace(/;\s*$/,''):raw;
+        visit(JSON.parse(json),0);
+      }catch{}
+      if(postRows.length)break;
+    }
+    return postRows;
+  }
   let lastPage=document.baseURI, since=0;
-  let queued=false, pageInfo="";
+  let queued=false, pageInfo="", lastNetwork=0;
   function schedule(){
     if(queued || document.hidden)return;
     queued=true;
@@ -147,6 +215,30 @@
         }
       }
     }
+    if(eligible.length&&!players.some(v=>v.mediaKeys)){
+      for(const row of publishedSources()){
+        if(!byUrl.get(row.url)?.playback)byUrl.set(row.url,{title,poster,agent:navigator.userAgent,...row,published:true});
+      }
+      // Match only resources seen by this document. A background response can arrive
+      // before the content script or lack a file extension on a MediaSource player.
+      if(browser.runtime.sendMessage && main?.currentSrc?.startsWith("blob:")){
+        const page=document.baseURI;
+        const urls=performance.getEntriesByType("resource").filter(r=>r.startTime>=since&&
+          /^(fetch|xmlhttprequest|video)$/.test(r.initiatorType)&&!byUrl.has(r.name)).slice(-96).map(r=>r.name);
+        if(urls.length)browser.runtime.sendMessage({checkMedia:urls}).then(matches=>{
+          if(document.hidden||page!==document.baseURI||players.some(v=>v.mediaKeys))return;
+          const batch=[];
+          for(const {url,type} of matches||[]){
+            if(!urls.includes(url)||excluded.has(url)||sent.has(url))continue;
+            const row={url,type,agent:navigator.userAgent,...hint,inferred:true};
+            sent.set(url,JSON.stringify(row));batch.push(row);
+          }
+          if(batch.length)browser.runtime.sendNativeMessage("downloader",{media:batch}).catch(()=>{
+            for(const row of batch)sent.delete(row.url);
+          });
+        }).catch(()=>{});
+      }
+    }
     // Only collect exposed media URLs, never the post or embedded player HTML.
     if(social&&!players.some(v=>v.mediaKeys)){
       const caption=titleOf(meta("og:description"),meta("twitter:description"),title);
@@ -200,6 +292,9 @@
   document.addEventListener("visibilitychange",schedule);
   if(typeof PerformanceObserver!=="undefined"){
     const observer=new PerformanceObserver(entries=>{
+      if(Date.now()-lastNetwork>1600 && entries.getEntries().some(r=>/^(fetch|xmlhttprequest)$/.test(r.initiatorType))){
+        lastNetwork=Date.now();schedule();
+      }
       if(entries.getEntries().some(r=>/\.(mp4|webm|mov|mkv|m4v|mp3|m4a|ogg|opus|flv|avi|wmv|3gp|m3u8|mpd)\/?(?:[?#]|$)/i.test(r.name)))schedule();
     });
     observer.observe({entryTypes:["resource"]});

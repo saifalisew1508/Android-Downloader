@@ -19,3 +19,12 @@ players=[{...video(6),mediaKeys:{}}];timer();assert(report.missing&&!report.medi
 players=[{...video(7),currentSrc:'blob:https://example.org/123'}];timer();assert(report.missing);
 players=[];timer();assert(!report.video);
 console.log("Five player order, recycled DOM, protected media, blob and empty pages passed");
+
+ctx.location=new URL("https://news.test/article");
+players=[video("teaser",3)];timer();assert(!report.video);
+players=[{...video("small"),getBoundingClientRect:()=>({left:0,right:90,top:0,bottom:40,height:40})}];timer();assert(!report.video);
+players=[{...video("paid"),closest:()=>true}];timer();assert(!report.video);
+players=[{...video("protected"),mediaKeys:{}}];timer();assert(!report.video);
+players=[{...video("full"),duration:57.97}];timer();assert(report.video);assert.equal(report.seconds,58);
+players=[];ctx.location=new URL("https://en.wikipedia.org/wiki/Book");timer();assert(!report.video);
+console.log("Reading pages, offscreen, tiny, ad and protected players stay hidden");

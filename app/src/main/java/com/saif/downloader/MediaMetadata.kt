@@ -4,7 +4,8 @@ import java.net.URI
 import java.time.Duration
 import java.util.Locale
 
-data class MediaVariant(val label:String,val bandwidth:Long?,val url:String?=null,val resolution:String?=null)
+data class MediaVariant(val label:String,val bandwidth:Long?,val url:String?=null,val resolution:String?=null,
+    val audioUrl:String?=null,val audioMissing:Boolean=false)
 data class MediaLinkResult(
     val url:String, val kind:String, val title:String="", val thumbnail:String?=null,
     val duration:Double?=null,val width:Int?=null,val height:Int?=null,val bytes:Long?=null,
@@ -12,7 +13,7 @@ data class MediaLinkResult(
     val isProtected:Boolean=false,val live:Boolean=false,val verified:Boolean=false,
     val estimatedBytes:Long?=null,val requiresMuxer:Boolean=false,
     val playerFile:Boolean=false,val thumbnailFrame:String?=null,val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null,
-    val inferred:Boolean=false,val hintSeconds:Double?=null
+    val inferred:Boolean=false,val hintSeconds:Double?=null,val published:Boolean=false
 )
 
 private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv","flv","asf","wmv",
@@ -25,7 +26,8 @@ fun isVideoRequest(url:String):Boolean=validatedUrl(url)!=null && mediaFormat(ur
 fun normalizedHeight(height:Int?):Int?=height?.let { h -> listOf(144,240,360,480,540,720,1080,1440,2160,4320).firstOrNull{kotlin.math.abs(it-h)<=2}?:h }
 fun mediaFileTitle(url:String):String=runCatching{URI(url).path.trimEnd('/').substringAfterLast('/').take(160)}.getOrDefault("").ifBlank{"Media file"}
 
-data class MediaRequestContext(val referer:String?=null,val userAgent:String?=null){
+data class MediaRequestContext(val referer:String?=null,val userAgent:String?=null,
+    val audioTrack:String?=null,val directPair:Boolean=false){
     fun headers():Map<String,String> = buildMap {
         referer?.takeIf{validatedUrl(it)!=null && it.none{c->c.isISOControl()}}?.let{put("Referer",it)}
         userAgent?.take(500)?.takeIf{it.none{c->c.isISOControl()}}?.let{put("User-Agent",it)}
@@ -46,26 +48,47 @@ fun mediaFormat(url:String,mime:String?=null):String {
     }
 }
 fun lengthFromRange(contentRange:String?):Long?=contentRange?.substringAfterLast('/')?.toLongOrNull()?.takeIf{it>0}
+// Quoted values can contain commas (CODECS, NAME and signed URIs).
+private val attributes = Regex("""(?:^|,)([A-Z0-9-]+)=("[^"]*"|[^,]*)""")
+internal fun hlsAttributes(line:String)=attributes.findAll(line.substringAfter(':')).associate {
+    it.groupValues[1] to it.groupValues[2].removeSurrounding("\"")
+}
+internal fun encryptedHls(line:String) =
+    (line.startsWith("#EXT-X-KEY:") || line.startsWith("#EXT-X-SESSION-KEY:")) && hlsAttributes(line)["METHOD"]!="NONE"
+
 fun parseHls(text:String,base:String):MediaLinkResult? {
     if(!text.trimStart().startsWith("#EXTM3U"))return null
     val lines=text.lineSequence().map{it.trim()}.filter{it.isNotEmpty()&&(!it.startsWith("#")||it.startsWith("#EXT"))}.toList()
     val variants=mutableListOf<MediaVariant>()
+    val groups=lines.filter{it.startsWith("#EXT-X-MEDIA:")}.map(::hlsAttributes)
+        .filter{it["TYPE"]=="AUDIO" && !it["GROUP-ID"].isNullOrBlank()}.groupBy{it["GROUP-ID"]}
     lines.forEachIndexed { index,line ->
         if(line.startsWith("#EXT-X-STREAM-INF:")) {
             val res=Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)
             val bandwidth=Regex("(?:^|,)BANDWIDTH=(\\d+)").find(line.substringAfter(':'))?.groupValues?.get(1)?.toLongOrNull()
             val link=lines.getOrNull(index+1)?.takeUnless{it.startsWith("#")}
                 ?.let{runCatching{resolveMediaRedirect(base,it)}.getOrNull()}?:return@forEachIndexed
-            val label=res?.let{"${it.groupValues[2]}p"} ?: bandwidth?.let{"${it/1000} kbps"} ?: "Variant"
-            variants+=MediaVariant(label,bandwidth,link,res?.let{it.groupValues[1]+" × "+it.groupValues[2]})
+            val group=hlsAttributes(line)["AUDIO"]
+            val audio=group?.let{groups[it]}?.maxByOrNull{when{
+                it["DEFAULT"]=="YES"->2
+                it["AUTOSELECT"]=="YES"->1
+                else->0
+            }}
+            val audioUrl=audio?.get("URI")?.let{runCatching{resolveMediaRedirect(base,it)}.getOrNull()}
+            // An audio rendition without a URI is carried in the video playlist.
+            val missing=group!=null && (audio==null || ("URI" in audio && audioUrl==null))
+            val shortSide=res?.groupValues?.drop(1)?.mapNotNull{it.toIntOrNull()}?.minOrNull()
+            val label=shortSide?.let{"${it}p"}
+                ?: bandwidth?.let{"${it/1000} kbps"} ?: "Variant"
+            variants+=MediaVariant(label,bandwidth,link,res?.let{it.groupValues[1]+" × "+it.groupValues[2]},audioUrl,missing)
         }
     }
     if(variants.isEmpty()&&lines.any{it.startsWith("#EXT-X-STREAM-INF:")})return null
     val duration=lines.mapNotNull{if(it.startsWith("#EXTINF:"))it.substringAfter(':').substringBefore(',').toDoubleOrNull() else null}
         .sum().takeIf{it>0 && it.isFinite()}
-    val isProtected=lines.any{(it.startsWith("#EXT-X-KEY:")||it.startsWith("#EXT-X-SESSION-KEY:")) && !it.contains("METHOD=NONE")}
+    val isProtected=lines.any(::encryptedHls)
     val live=variants.isEmpty() && lines.none{it=="#EXT-X-ENDLIST"}
-    return MediaLinkResult(base,"HLS",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true,requiresMuxer=lines.any{it.startsWith("#EXT-X-MEDIA:")&&it.contains("TYPE=AUDIO")})
+    return MediaLinkResult(base,"HLS",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true,requiresMuxer=variants.any{it.audioUrl!=null})
 }
 fun isoDuration(value:String?):Double?=runCatching{Duration.parse(value.orEmpty()).toMillis()/1000.0}.getOrNull()?.takeIf{it>0}
 fun formatDuration(seconds:Double?):String {
@@ -105,7 +128,7 @@ internal class PageProbeCache {
         if((!cached.verified&&age>30_000_000_000L)||
            (source.playback&&!cached.playback&&!cached.verified)||
            (cached.finalUrl!=null&&cached.finalUrl!=source.url&&age>120_000_000_000L))return null
-        cached.copy(inferred=source.inferred,hintSeconds=source.hintSeconds,title=source.title.ifBlank{cached.title},thumbnail=source.thumbnail?:cached.thumbnail.takeUnless{cached.inferred},
+        cached.copy(published=source.published,inferred=source.inferred,hintSeconds=source.hintSeconds,title=source.title.ifBlank{cached.title},thumbnail=source.thumbnail?:cached.thumbnail.takeUnless{cached.inferred},
             thumbnailFrame=source.thumbnailFrame?:cached.thumbnailFrame.takeUnless{cached.inferred},duration=source.duration?:cached.duration,
             width=source.width?:cached.width,height=source.height?:cached.height,playback=source.playback)
     }
@@ -134,3 +157,10 @@ internal fun MediaLinkResult.transferUrl():String {
 // Only ordinary progressive files use the one-request path. Playlists still need validation.
 internal fun MediaLinkResult.progressivePlayer()=playback&&kind=="Video"&&!live&&!isProtected&&
     height!=null&&duration!=null&&mediaSuffix(url) in setOf("mp4","webm","m4v","")
+
+// Keep a master card with its quality selector. Its child playlists are not additional videos.
+internal fun groupSources(items:Collection<MediaLinkResult>):List<MediaLinkResult>{
+    val children=items.filter{it.kind=="HLS" && it.verified}.flatMap{it.variants}
+        .flatMap{listOfNotNull(it.url,it.audioUrl)}.toSet()
+    return items.filterNot{it.variants.isEmpty() && (it.url in children || (it.finalUrl!=null && it.finalUrl in children))}
+}

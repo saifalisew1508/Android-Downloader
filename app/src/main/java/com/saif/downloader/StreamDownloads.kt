@@ -29,7 +29,7 @@ import java.net.URL
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
-/** An independent, deliberately bounded downloader for clear, muxed VOD HLS playlists. */
+/** An independent, deliberately bounded downloader for clear VOD HLS playlists. */
 // A live response may be single-use. Suspend reads without replaying its URL.
 internal object LiveTransfers {
     data class Links(val link:String, val page:String?, val poster:String?=null, val frame:String?=null)
@@ -75,9 +75,11 @@ class StreamStore(private val context: Context) {
     }
     fun enqueue(url:String,title:String,headers:MediaRequestContext=MediaRequestContext()):Long {
         require(validatedUrl(url)!=null){"Invalid stream URL"}
+        headers.audioTrack?.let{require(validatedUrl(it)!=null){"Invalid audio URL"}}
         val id=synchronized(lock){var id=-System.currentTimeMillis();while(get(id)!=null)id--;id}
         val request=work(id)
         put(id,JSONObject().put("url",url).put("title",safeFileName(title.ifBlank{"Video"}))
+            .put("audioTrack",headers.audioTrack).put("directPair",headers.directPair)
             .put("location",AppSettings(context).destination()).put("referer",headers.referer).put("userAgent",headers.userAgent).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
         WorkManager.getInstance(context).enqueue(request)
         return id
@@ -153,7 +155,7 @@ class StreamStore(private val context: Context) {
 
     fun pause(id:Long)=update(id){j->
         if(j.optInt("status")==DownloadManager.STATUS_RUNNING){
-            if(j.optBoolean("file") || j.optBoolean("player")){
+            if(j.optBoolean("file") || j.optBoolean("player") || j.optBoolean("paired")){
                 LiveTransfers.hold(id)
                 j.put("status",DownloadManager.STATUS_PAUSED).put("detail","Paused")
             }else j.put("pause",true).put("detail","Pausing after current segments")
@@ -162,7 +164,7 @@ class StreamStore(private val context: Context) {
     fun resume(id:Long)=synchronized(lock){
         val j=get(id)?:error("Transfer no longer exists")
         check(j.optInt("status")==DownloadManager.STATUS_PAUSED){"Transfer is not paused"}
-        if(j.optBoolean("file") || j.optBoolean("player")){
+        if(j.optBoolean("file") || j.optBoolean("player") || j.optBoolean("paired")){
             put(id,j.put("status",DownloadManager.STATUS_RUNNING).put("detail","Downloading"))
             LiveTransfers.release(id)
             return@synchronized Unit
@@ -193,27 +195,54 @@ class StreamStore(private val context: Context) {
     }
 }
 
-internal data class ClearPlaylist(val segments:List<String>,val init:String?)
+internal data class MediaPart(val url:String,val range:LongRange?=null){
+    fun identity()=if(range==null)url else "$url ${range.first}-${range.last}"
+}
+internal data class ClearPlaylist(val parts:List<MediaPart>,val init:MediaPart?){
+    val segments get()=parts.map{it.url}
+    fun ordered()=listOfNotNull(init)+parts
+}
+private fun byteSpan(spec:String,implicit:Long?):LongRange{
+    val length=spec.substringBefore('@').toLongOrNull()?:error("Invalid byte count")
+    val start=if('@' in spec)spec.substringAfter('@').toLongOrNull() else implicit
+    require(start!=null && start>=0 && length>0 && length<=Long.MAX_VALUE-start){"Invalid byte range"}
+    return start until start+length
+}
 internal fun parseClearVodHls(text:String,base:String):ClearPlaylist {
     val lines=text.lineSequence().map{it.trim()}.filter{it.isNotEmpty()}.toList()
     require(lines.firstOrNull()=="#EXTM3U"){"Not an HLS playlist"}
     require(lines.any{it=="#EXT-X-ENDLIST"}){"Live streams cannot be saved as a completed video"}
     require(lines.none{it.startsWith("#EXT-X-STREAM-INF")||it.startsWith("#EXT-X-MEDIA:")}){"Select a single muxed video quality"}
-    require(lines.none{(it.startsWith("#EXT-X-KEY:")||it.startsWith("#EXT-X-SESSION-KEY:"))&&!it.contains("METHOD=NONE")}){"Encrypted stream not supported"}
-    require(lines.none{it.startsWith("#EXT-X-BYTERANGE")||it.startsWith("#EXT-X-DISCONTINUITY")||it.startsWith("#EXT-X-GAP")}){"This playlist requires a more advanced muxer"}
+    require(lines.none(::encryptedHls)){"Encrypted stream not supported"}
+    require(lines.none{it.startsWith("#EXT-X-DISCONTINUITY")||it.startsWith("#EXT-X-GAP")}){"This playlist requires a more advanced muxer"}
     require(lines.any{it.startsWith("#EXTINF:")}){"No media segments"}
     fun resolve(value:String)=resolveMediaRedirect(base,value)?:error("Invalid media URL")
     val maps=lines.filter{it.startsWith("#EXT-X-MAP:")}
-    require(maps.distinct().size<=1&&maps.none{it.contains("BYTERANGE")}){"Multiple initialization sections are unsupported"}
-    val init=maps.firstOrNull()?.let{Regex("URI=\"([^\"]+)\"").find(it)?.groupValues?.get(1)?.let(::resolve)?:error("Invalid initialization section")}
-    val segments=lines.filterNot{it.startsWith("#")}.map(::resolve)
-    require(segments.size==lines.count{it.startsWith("#EXTINF:")}){"Missing media segment"}
-    require(segments.isNotEmpty()&&segments.size<=30000){"Invalid segment count"}
-    return ClearPlaylist(segments,init)
+    require(maps.distinct().size<=1){"Multiple initialization sections are unsupported"}
+    val init=maps.firstOrNull()?.let{
+        val map=hlsAttributes(it)
+        MediaPart(resolve(map["URI"]?:error("Invalid initialization section")),map["BYTERANGE"]?.let{spec->byteSpan(spec,null)})
+    }
+    val parts=mutableListOf<MediaPart>()
+    var range:String?=null
+    for(line in lines){
+        if(line.startsWith("#EXT-X-BYTERANGE:")){
+            require(range==null){"Duplicate byte range"}
+            range=line.substringAfter(':')
+        }else if(!line.startsWith("#")){
+            val url=resolve(line)
+            val implicit=parts.lastOrNull()?.takeIf{it.url==url}?.range?.last?.plus(1L)
+            parts+=MediaPart(url,range?.let{byteSpan(it,implicit)})
+            range=null
+        }
+    }
+    require(range==null&&parts.size==lines.count{it.startsWith("#EXTINF:")}){"Missing media segment"}
+    require(parts.isNotEmpty()&&parts.size<=30000){"Invalid segment count"}
+    return ClearPlaylist(parts,init)
 }
 
 // Fetch a bounded batch in parallel. awaitAll preserves the playlist order.
-internal suspend fun <T> orderedBatch(items:List<String>,fetch:suspend (String)->T):List<T> = coroutineScope {
+internal suspend fun <I,T> orderedBatch(items:List<I>,fetch:suspend (I)->T):List<T> = coroutineScope {
     require(items.size<=3)
     items.map{link->async(Dispatchers.IO){fetch(link)}}.awaitAll()
 }
@@ -230,14 +259,15 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
     private val store=StreamStore(context)
     private val id=inputData.getLong("id",0)
     private val requestContext by lazy { val j=store.get(id);MediaRequestContext(j?.optString("referer")?.takeIf{it.isNotBlank()},j?.optString("userAgent")?.takeIf{it.isNotBlank()}) }
-    private fun connection(url:String,offset:Long=0,key:String=""):HttpURLConnection {
+    private fun connection(url:String,offset:Long=0,key:String="",span:LongRange?=null):HttpURLConnection {
         var current=validatedUrl(url)?:error("Invalid URL")
         repeat(5){
             val c=URL(current).openConnection() as HttpURLConnection
             c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=20000
             requestContext.headers().forEach{(name,value)->c.setRequestProperty(name,value)}
             c.setRequestProperty("Accept-Encoding","identity")
-            if(offset>0){
+            if(span!=null)c.setRequestProperty("Range","bytes=${span.first}-${span.last}")
+            else if(offset>0){
                 c.setRequestProperty("Range","bytes=$offset-")
                 c.setRequestProperty("If-Range",key)
             }
@@ -260,10 +290,17 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
             out.toString("UTF-8")
         };return data to c.url.toString()}finally{c.disconnect()}
     }
-    private suspend fun fetchSegment(link:String,folder:File,ts:Boolean):File {
+    private suspend fun fetchSegment(part:MediaPart,folder:File,ts:Boolean):File {
         val file=File.createTempFile("chunk-", ".part",folder)
-        val c=connection(link)
+        val range=part.range
+        val c=connection(part.url,span=range)
         try{
+            if(range!=null){
+                val reply=c.getHeaderField("Content-Range").orEmpty()
+                require(c.responseCode==206&&reply.startsWith("bytes ${range.first}-${range.last}/",true)){
+                    "Server did not return the requested media range"
+                }
+            }else if(c.responseCode==206)require(fullFileRange(c.getHeaderField("Content-Range"))!=null){"Only part of the track was returned"}
             val type=c.contentType.orEmpty().lowercase()
             require(!type.startsWith("text/html") && !type.contains("json") && (!type.startsWith("text/") || ts)){"Invalid segment response"}
             c.inputStream.use{input->file.outputStream().use{out->
@@ -277,9 +314,52 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                     out.write(buf,0,n)
                 }
             }}
+            if(range!=null)require(file.length()==range.last-range.first+1){"Incomplete byte range"}
             require(file.length()>0 && (c.contentLengthLong<0 || file.length()==c.contentLengthLong)){"Incomplete video segment"}
             return file
         }finally{c.disconnect()}
+    }
+    // Never pass a remote playlist or a server-controlled filename to FFmpeg.
+    private suspend fun pairToMp4(folder:File,video:ClearPlaylist,audio:ClearPlaylist,direct:Boolean):File{
+        folder.deleteRecursively()
+        check(folder.mkdirs()){"Cannot create track cache"}
+        store.update(id){it.put("paired",true).put("bytes",0)}
+        var count=0L
+        suspend fun track(name:String,playlist:ClearPlaylist):File{
+            val links=playlist.ordered()
+            val file=File(folder,name)
+            file.outputStream().use{out->
+                for((i,batch) in links.chunked(3).withIndex()){
+                    LiveTransfers.beforeRead(id)
+                    val chunks=orderedBatch(batch){fetchSegment(it,folder,false)}
+                    for(chunk in chunks){
+                        coroutineContext.ensureActive()
+                        chunk.inputStream().use{count+=it.copyTo(out,65536)}
+                        chunk.delete()
+                    }
+                    store.update(id){it.put("bytes",count).put("detail","$name · ${minOf((i+1)*3,links.size)} / ${links.size}")}
+                }
+            }
+            return file
+        }
+        val picture=track("Video",video)
+        val sound=track("Audio",audio)
+        LiveTransfers.beforeRead(id)
+        coroutineContext.ensureActive()
+        store.update(id){it.put("detail","Combining video and audio")}
+        val output=File(folder,"joined.mp4")
+        val formats=if(direct)"mov" else "mov,mpegts,aac,mp3,ac3,eac3"
+        val inputs=arrayOf("-protocol_whitelist","file","-format_whitelist",formats)
+        val session=com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(arrayOf(
+            "-v","error","-nostdin","-y",*inputs,"-i",picture.absolutePath,
+            *inputs,"-i",sound.absolutePath,"-map","0:v:0","-map","1:a:0",
+            "-c","copy","-movflags","+faststart","-f","mp4",output.absolutePath))
+        check(com.arthenica.ffmpegkit.ReturnCode.isSuccess(session.returnCode)&&output.length()>0){
+            "Cannot combine these tracks into MP4. Try another quality."
+        }
+        picture.delete()
+        sound.delete()
+        return output
     }
     private fun foreground(title:String):ForegroundInfo {
         val manager=applicationContext.getSystemService(NotificationManager::class.java)
@@ -368,19 +448,58 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
                 return@withContext Result.success()
             }
             store.update(id){it.put("status",DownloadManager.STATUS_RUNNING).put("detail","Reading playlist")}
-            var raw=manifest(record.getString("url"))
-            val master=parseHls(raw.first,raw.second)?:error("Invalid HLS playlist")
-            require(!master.isProtected){"Encrypted stream not supported"}
-            if(master.variants.isNotEmpty()){
-                require(!master.requiresMuxer){"Separate audio tracks require a muxer"}
-                val variant=master.variants.maxByOrNull{it.bandwidth?:0}?.url?:error("No playable quality")
-                raw=manifest(variant)
+            val directPair=record.optBoolean("directPair")
+            var audio=record.optString("audioTrack").takeIf{it.isNotBlank()}
+            val playlist=if(directPair){
+                require(audio!=null){"Missing audio track"}
+                ClearPlaylist(listOf(MediaPart(record.getString("url"))),null)
+            }else{
+                var raw=manifest(record.getString("url"))
+                val master=parseHls(raw.first,raw.second)?:error("Invalid HLS playlist")
+                require(!master.isProtected){"Encrypted stream not supported"}
+                if(master.variants.isNotEmpty()){
+                    val variant=master.variants.filterNot{it.audioMissing}.maxByOrNull{it.bandwidth?:0}
+                        ?:error("No playable quality")
+                    audio=variant.audioUrl?:audio
+                    raw=manifest(checkNotNull(variant.url))
+                }
+                parseClearVodHls(raw.first,raw.second)
             }
-            val playlist=parseClearVodHls(raw.first,raw.second)
+            val audioUrl=audio
+            if(audioUrl!=null){
+                val sound=if(directPair)ClearPlaylist(listOf(MediaPart(audioUrl)),null) else {
+                    val (body,base)=manifest(audioUrl)
+                    parseClearVodHls(body,base)
+                }
+                val joined=pairToMp4(folder,playlist,sound,directPair)
+                coroutineContext.ensureActive()
+                LiveTransfers.beforeRead(id)
+                val filename=record.optString("title").take(140)+"-"+(-id).toString().takeLast(6)+".mp4"
+                val dest=createOutput(applicationContext,record.optString("location","External storage"),filename,"video/mp4")
+                output=dest
+                store.update(id){it.put("output",dest.toString()).put("mime","video/mp4").put("detail","Saving MP4")}
+                checkNotNull(resolver.openOutputStream(dest,"wt")).use{out->
+                    joined.inputStream().use{input->
+                        val buffer=ByteArray(128*1024)
+                        while(true){
+                            coroutineContext.ensureActive()
+                            LiveTransfers.beforeRead(id)
+                            val n=input.read(buffer)
+                            if(n<0)break
+                            out.write(buffer,0,n)
+                        }
+                    }
+                }
+                coroutineContext.ensureActive()
+                finishOutput(applicationContext,dest)
+                store.update(id){it.put("status",DownloadManager.STATUS_SUCCESSFUL).put("bytes",joined.length())
+                    .put("total",joined.length()).put("detail","")}
+                return@withContext Result.success()
+            }
             val mime=if(playlist.init!=null)"video/mp4"else "video/mp2t"
             val extension=if(playlist.init!=null)".mp4"else ".ts"
-            val links=listOfNotNull(playlist.init)+playlist.segments
-            val identity=playlistIdentity(links)
+            val links=playlist.ordered()
+            val identity=playlistIdentity(links.map{it.identity()})
             val size=output?.let{uri->runCatching{resolver.openFileDescriptor(uri,"r")?.use{it.statSize}}.getOrNull()}?:-1L
             var index=resumeIndex(identity==record.optString("identity"),record.optInt("next"),links.size,record.optLong("bytes"),size)
             if(recovering && output!=null && index==0)error("Playlist or file changed. Choose Restart.")

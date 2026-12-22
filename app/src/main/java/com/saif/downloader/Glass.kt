@@ -28,6 +28,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 
 internal class Optics(settings:AppSettings){
+    var edge by mutableFloatStateOf(settings.choice("glassEdge","10").toFloatOrNull()?.coerceIn(0f,35f)?:10f)
+    var shine by mutableFloatStateOf(settings.choice("glassShine","65").toFloatOrNull()?.coerceIn(0f,100f)?:65f)
     var depth by mutableFloatStateOf(settings.choice("glassDepth","50").toFloatOrNull()?.coerceIn(0f,100f)?:50f)
     var blur by mutableFloatStateOf(settings.choice("glassBlur","6").toFloatOrNull()?.coerceIn(0f,24f)?:6f)
     var refraction by mutableFloatStateOf(settings.choice("glassBend","65").toFloatOrNull()?.coerceIn(0f,100f)?:65f)
@@ -60,12 +62,14 @@ fun GlassScene(dark:Boolean,settings:AppSettings,active:Boolean,content:@Composa
     }
 }
 
-// Only the thin rim is shaded. The center stays neutral and type is always drawn at native resolution.
+// Displace the backdrop before drawing native text and the independently sized outline.
 @Composable
 internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.surface,opacity:Float=.74f,elevation:Int=3):Modifier{
     val shape=RoundedCornerShape(radius.dp)
     if(!LocalGlass.current)return clip(shape).background(tint)
     val dark=tint.luminance()<.38f
+    val edgeDp=LocalOptics.current.edge/10f
+    val luster=LocalOptics.current.shine/100f
     val depth=LocalOptics.current.depth/100f
     val image=LocalBackdrop.current
     val plane=LocalPlane.current
@@ -85,7 +89,11 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
                 Color.White.copy(alpha=.10f),Color(0xff79b8ef).copy(alpha=.16f),Color.White.copy(alpha=.65f)),Offset.Zero,Offset(size.width,size.height))
             val shine=Brush.verticalGradient(listOf(Color.White.copy(alpha=if(dark).13f else .46f),Color.Transparent),endY=10.dp.toPx())
             val foot=Brush.verticalGradient(listOf(Color.Transparent,Color(0xff0c3457).copy(alpha=.09f)),startY=(size.height-7.dp.toPx()).coerceAtLeast(0f),endY=size.height.coerceAtLeast(1f))
-            val px=(.35f+depth*2f).dp.toPx()
+            val px=edgeDp.dp.toPx()
+            val glint=Brush.radialGradient(listOf(Color.White.copy(alpha=.7f),Color.Transparent),
+                Offset(size.width*.19f,0f),maxOf(1f,size.minDimension*.95f))
+            val bounce=Brush.radialGradient(listOf(Color.White.copy(alpha=.6f),Color.Transparent),
+                Offset(size.width*.81f,size.height),maxOf(1f,size.minDimension*.76f))
             val rim=Stroke(px)
             onDrawWithContent{
                 if(layer!=null&&size.minDimension>0f){
@@ -103,16 +111,16 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
                     drawLayer(layer)
                 }
                 drawRect(tint.copy(alpha=if(useLens)if(dark).39f else .48f else opacity))
-                drawRect(shine,alpha=depth)
-                drawRect(foot,alpha=depth)
-                if(r>0f && depth>0f){
-                    val width=minOf(r*.55f,(2f+depth*6f).dp.toPx())
-                    drawRoundRect(edge,cornerRadius=CornerRadius(r),style=Stroke(width),alpha=depth*.24f)
-                    drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha=.12f*depth),Color.Transparent),
-                        Offset(size.width*.2f,0f),size.width.coerceAtLeast(1f)*.56f))
+                drawRect(shine,alpha=luster*.68f)
+                drawRect(foot,alpha=depth*.7f)
+                if(r>0f && luster>0f){
+                    val gloss=Stroke(minOf(r*.24f,4.dp.toPx()))
+                    drawRoundRect(glint,cornerRadius=CornerRadius(r),style=gloss,alpha=luster)
+                    drawRoundRect(bounce,cornerRadius=CornerRadius(r),style=gloss,alpha=luster)
                 }
                 drawContent()
-                if(size.minDimension>px)drawRoundRect(edge,Offset(px/2,px/2),Size(size.width-px,size.height-px),CornerRadius((r-px/2).coerceAtLeast(0f)),style=rim,alpha=depth)
+                if(px>0f&&size.minDimension>px)drawRoundRect(edge,Offset(px/2,px/2),Size(size.width-px,size.height-px),
+                    CornerRadius((r-px/2).coerceAtLeast(0f)),style=rim)
             }
         }
 }
@@ -184,10 +192,13 @@ private fun glassEffect(bounds:IntSize,radius:Int):androidx.compose.ui.graphics.
     val r=with(androidx.compose.ui.platform.LocalDensity.current){radius.dp.toPx()}.coerceAtMost(minOf(bounds.width,bounds.height)/2f)
     val bend=optics.refraction/100f
     val depth=optics.depth/100f
-    return remember(bounds,r,blur,bend,depth){
+    val shine=optics.shine/100f
+    return remember(bounds,r,blur,bend,depth,shine){
         if(r<=0f)return@remember null
         val soft=if(blur>0f)android.graphics.RenderEffect.createBlurEffect(blur,blur,android.graphics.Shader.TileMode.CLAMP) else null
-        val lens=if(Build.VERSION.SDK_INT>=33&&bend>0f)Refraction.effect(bounds,r,bend,depth)else null
+        val lens=if(Build.VERSION.SDK_INT>=33&&(bend*depth>0f||shine>0f))
+            try{Refraction.effect(bounds,r,bend,depth,shine)}catch(_:IllegalArgumentException){null}
+        else null
         when{
             lens!=null&&soft!=null->android.graphics.RenderEffect.createChainEffect(lens,soft)
             else->lens?:soft
@@ -197,30 +208,43 @@ private fun glassEffect(bounds:IntSize,radius:Int):androidx.compose.ui.graphics.
 
 @androidx.annotation.RequiresApi(33)
 private object Refraction {
-    private val shader by lazy {android.graphics.RuntimeShader("""
+    private val shader by lazy {try{android.graphics.RuntimeShader("""
         uniform shader source;
         uniform float2 bounds;
         uniform float radius;
         uniform float strength;
         uniform float depth;
+        uniform float shine;
         half4 main(float2 p) {
             float2 q=p-bounds*0.5;
-            float2 b=max(abs(q)-bounds*0.5+radius,0.0);
-            float d=length(b);
-            float2 normal=sign(q)*b/max(d,0.001);
-            float edge=smoothstep(radius*(0.94-depth*0.94),radius,d);
-            float2 pos=p-normal*(edge*edge*radius*strength*0.92);
-            half4 sampleColor=source.eval(clamp(pos,float2(0.5),bounds-0.5));
-            float light=dot(normal,normalize(float2(-0.55,-0.83)));
-            float rim=pow(edge,5.0)*depth;
-            return half4(mix(sampleColor.rgb,half3(1.0),half(rim*(0.13+0.64*max(0.0,light)))),sampleColor.a);
+            // A rounded box with a curved transition from the flat center to the rim.
+            float2 delta=abs(q)-bounds*0.5+radius;
+            float2 corner=max(delta,0.0);
+            float dist=length(corner);
+            float inset=max(0.0,radius-dist-min(max(delta.x,delta.y),0.0));
+            float2 n=sign(q)*corner/max(dist,0.001);
+            float band=max(1.0,radius*(0.28+0.70*depth));
+            float slope=1.0-smoothstep(0.0,band,inset);
+            float height=sqrt(max(0.0,1.0-slope*slope));
+            // Refract along the lens normal. Depth controls both optical path and shoulder width.
+            float travel=radius*depth*strength*slope*(0.80+0.45*height);
+            float2 uv=clamp(p-n*travel,float2(0.5),bounds-0.5);
+            half4 color=source.eval(uv);
+            float facing=dot(n,float2(-0.55,-0.835));
+            float reflection=pow(max(0.0,facing),5.0)+0.55*pow(max(0.0,-facing),6.0);
+            float line=exp(-abs(inset-radius*0.055)*12.0/radius);
+            float caustic=4.0*slope*(1.0-slope)*max(-facing,0.0);
+            float spec=shine*(line*(0.18+0.72*reflection)+0.26*reflection*slope+0.24*caustic*depth);
+            return half4(mix(color.rgb,half3(color.a),half(clamp(spec,0.0,1.0))),color.a);
         }
-    """.trimIndent())}
-    fun effect(bounds:IntSize,r:Float,bend:Float,depth:Float):android.graphics.RenderEffect{
+    """.trimIndent())}catch(_:IllegalArgumentException){null}}
+    fun effect(bounds:IntSize,r:Float,bend:Float,depth:Float,shine:Float):android.graphics.RenderEffect?{
+        val shader=this.shader?:return null
         shader.setFloatUniform("bounds",bounds.width.toFloat(),bounds.height.toFloat())
         shader.setFloatUniform("radius",r)
         shader.setFloatUniform("strength",bend)
         shader.setFloatUniform("depth",depth)
+        shader.setFloatUniform("shine",shine)
         return android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"source")
     }
 }

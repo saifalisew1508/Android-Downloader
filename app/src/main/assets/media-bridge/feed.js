@@ -31,12 +31,20 @@
       /(^|\.)(tiktok|fikfap|redgifs|redgis|instagram|facebook)\./i.test(location.hostname) ||
       videos.length>1&&active?.r.height>innerHeight*.53;
     const index=videos.indexOf(active);
-    const result={page:location.href,video:videos.length>0,feed:!!feed,media:[]};
+    // A hidden, offscreen, decorative or ad player must not put a control over an article.
+    const style=active && typeof getComputedStyle==='function'?getComputedStyle(active.el):null;
+    const video=!!active && active.area>=Math.min(18000,innerWidth*innerHeight*.065) &&
+      !active.el.mediaKeys&&!active.el.srcObject&&!active.el.ended &&
+      (active.playing||active.el.readyState>=1) && (active.url||active.el.currentSrc) &&
+      !(active.el.loop&&active.el.muted&&!active.el.controls&&!feed&&active.area<innerWidth*innerHeight*.4) &&
+      style?.visibility!=='hidden'&&style?.display!=='none'&&style?.opacity!=='0';
+    const result={page:location.href,video:!!video,feed:!!feed,media:[]};
     if(!active)return result;
     if(!feed){before=[];after=[];current='';previousPage='';}
     const info=v=>({url:v.url,title:(v.el.title||v.el.getAttribute('aria-label')||(v===active?document.title:'')||'').slice(0,160),
       poster:web(v.el.poster),agent:navigator.userAgent,playback:v.el.readyState>=1&&!!v.el.currentSrc,
       duration:Number.isFinite(v.el.duration)?v.el.duration:null,width:v.el.videoWidth,height:v.el.videoHeight});
+    if(video&&Number.isFinite(active.el.duration))result.seconds=Math.round(active.el.duration*10)/10;
     const id=active.url||active.el.currentSrc||location.href;
     const here=info(active);
     if(id!==current){
@@ -66,13 +74,13 @@
     pending=false;
     if(document.hidden)return;
     const result=sample();
-    if(window!==window.top&&!result.video)return;
+    if(window!==window.top&&!result.video&&!last)return;
     const key=JSON.stringify(result);
     if(last===key)return;
     last=key;
     browser.runtime.sendNativeMessage('downloader',{windowInfo:result,media:result.media}).catch(()=>{last=''});
   }
   function queue(){if(!pending){pending=true;setTimeout(update,160)}}
-  for(const name of ['playing','pause','loadedmetadata','emptied','scroll','visibilitychange','resize','pageshow'])document.addEventListener(name,queue,true);
+  for(const name of ['playing','pause','ended','encrypted','loadedmetadata','emptied','scroll','visibilitychange','resize','pageshow'])document.addEventListener(name,queue,true);
   setInterval(queue,1800);queue();
 })()

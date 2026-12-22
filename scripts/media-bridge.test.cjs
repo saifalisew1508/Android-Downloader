@@ -99,3 +99,24 @@ const previous=sent.length;
 doc.baseURI=doc.URL="https://fakex.com/post/42";
 scan();
 assert.equal(sent.length,previous);
+
+players.push({...main,currentSrc:"blob:https://m.youtube.com/sample"});
+doc.baseURI=doc.URL="https://m.youtube.com/shorts/abc";
+const row=(file,type,height)=>({url:"https://cdn.googlevideo.com/"+file,mimeType:type+"/mp4",height});
+let raw="var ytInitialPlayerResponse = "+JSON.stringify({videoDetails:{videoId:"abc",title:"Sample",lengthSeconds:"10"},
+  playabilityStatus:{status:"OK"},streamingData:{formats:[row("full","video",360)],
+    adaptiveFormats:[row("picture","video",720),row("sound","audio"),{...row("locked","video",1080),signatureCipher:"unavailable"}]}})+";";
+doc.querySelectorAll=s=>s==="video,audio"?players:s.startsWith("script:not")?[{textContent:raw}]:[];
+doc.querySelector=()=>null;
+scan();
+const published=sent.flat().filter(x=>x.published);
+assert.equal(published.length,2);
+assert.equal(published[1].audioTrack,"https://cdn.googlevideo.com/sound");
+assert.ok(!published.some(x=>x.url.endsWith("locked")));
+doc.baseURI=doc.URL="https://www.instagram.com/reel/cat/";
+raw=JSON.stringify({items:[{code:"dog",video_versions:[{url:"https://cdn.fbcdn.net/dog.mp4"}]},
+  {code:"cat",video_versions:[{url:"https://cdn.cdninstagram.com/cat.mp4"},{url:"https://unrelated.test/cat.mp4"}]}]});
+scan();
+assert.equal(sent.at(-1).length,1);
+assert.equal(sent.at(-1)[0].url,"https://cdn.cdninstagram.com/cat.mp4");
+console.log("Matched public player data, separate tracks, cipher exclusion and Instagram post isolation passed");
