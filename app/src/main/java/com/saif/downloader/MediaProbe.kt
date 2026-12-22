@@ -140,7 +140,7 @@ object MediaProbe {
                 var live=meta.live
                 if(result.kind=="HLS"&&meta.variants.isNotEmpty()&&!protectedStream){
                     var denied:MediaHttpException?=null
-                    val candidates=meta.variants.filterNot{it.audioMissing}.mapNotNull{it.url}.distinct()
+                    val candidates=meta.variants.qualityOrder().filterNot{it.audioMissing}.mapNotNull{it.url}.distinct()
                     if(candidates.isEmpty())return fail("No matching audio group in this playlist")
                     val rejected=mutableSetOf<String>()
                     val child=candidates.take(4).firstNotNullOfOrNull{url->
@@ -155,7 +155,7 @@ object MediaProbe {
                     protectedStream=protectedStream||child.isProtected
                     live=child.live
                 }
-                val available=result.variants.ifEmpty{meta.variants}
+                val available=result.variants.ifEmpty{meta.variants}.qualityOrder()
                 val bw=available.mapNotNull{it.bandwidth}.maxOrNull()
                 result=result.copy(bytes=null,duration=duration,variants=available,isProtected=protectedStream,live=live,requiresMuxer=meta.requiresMuxer,
                     verified=true,estimatedBytes=if(duration!=null&&bw!=null&&!live)(duration*bw/8.0).toLong().takeIf{it>0}else null)

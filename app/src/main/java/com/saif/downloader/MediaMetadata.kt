@@ -88,8 +88,11 @@ fun parseHls(text:String,base:String):MediaLinkResult? {
         .sum().takeIf{it>0 && it.isFinite()}
     val isProtected=lines.any(::encryptedHls)
     val live=variants.isEmpty() && lines.none{it=="#EXT-X-ENDLIST"}
-    return MediaLinkResult(base,"HLS",duration=duration?.takeUnless{live},variants=variants.distinct().sortedWith(compareBy<MediaVariant>{it.audioMissing}.thenByDescending{it.bandwidth?:0}),isProtected=isProtected,live=live,verified=true,requiresMuxer=variants.any{it.audioUrl!=null})
+    return MediaLinkResult(base,"HLS",duration=duration?.takeUnless{live},variants=variants.distinct(),isProtected=isProtected,live=live,verified=true,requiresMuxer=variants.any{it.audioUrl!=null})
 }
+// Keep manifest order in the parser. Rank usable renditions only for verification and display.
+internal fun List<MediaVariant>.qualityOrder()=this.sortedWith(compareBy<MediaVariant>{it.audioMissing}.thenByDescending{it.bandwidth?:0})
+
 fun isoDuration(value:String?):Double?=runCatching{Duration.parse(value.orEmpty()).toMillis()/1000.0}.getOrNull()?.takeIf{it>0}
 fun formatDuration(seconds:Double?):String {
     if(seconds==null||!seconds.isFinite()||seconds<0)return "Unknown"

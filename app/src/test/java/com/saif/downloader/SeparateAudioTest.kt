@@ -24,6 +24,12 @@ missing.m3u8"""
         assertTrue(rows[2].audioMissing)
         assertTrue(parseHls(master.replace("../selected","http://bad.test/track"),base)!!.variants.first().audioMissing)
     }
+    @Test fun displayOrderPrioritizesUsableAudio(){
+        val rows=parseHls(master.replace("../selected","http://bad.test/track"),base)!!.variants
+        assertEquals("https://cdn.test/v/embedded.m3u8",rows.qualityOrder().first().url)
+        assertTrue(rows.first().audioMissing)
+        assertEquals(listOf(800000L,500000L,400000L),rows.reversed().map{it.copy(audioMissing=false)}.qualityOrder().map{it.bandwidth})
+    }
     @Test fun removesChildrenButKeepsUnrelatedVideos(){
         val parent=parseHls(master,base)!!
         val child=parent.variants.first()
