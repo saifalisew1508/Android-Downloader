@@ -197,6 +197,9 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                     Text("Refraction · "+optics.refraction.toInt()+"%")
                     Slider(value=optics.refraction,onValueChange={optics.refraction=it.toInt().toFloat()},valueRange=0f..100f,
                         enabled=api>=33,onValueChangeFinished={settings.choose("glassBend",optics.refraction.toInt().toString())})
+                    Text("Color separation · "+optics.dispersion.toInt()+"%")
+                    Slider(value=optics.dispersion,onValueChange={optics.dispersion=it.toInt().toFloat()},valueRange=0f..100f,
+                        enabled=api>=33,onValueChangeFinished={settings.choose("glassDispersion",optics.dispersion.toInt().toString())})
                     Text("Edge thickness · "+(optics.edge.toInt()/10f)+" dp")
                     Slider(value=optics.edge,onValueChange={optics.edge=it.toInt().toFloat()},valueRange=0f..35f,steps=34,
                         onValueChangeFinished={settings.choose("glassEdge",optics.edge.toInt().toString())})
@@ -208,10 +211,11 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                         onValueChangeFinished={settings.choose("glassShine",optics.shine.toInt().toString())})
                     if(api<33)Text("Blur requires Android 12. Refraction requires Android 13.",style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={
-                        optics.shine=65f;optics.edge=4f;optics.transparency=100f
-                        settings.choose("glassTransparency","100");settings.choose("glassEdge","4");settings.choose("glassShine","65")
-                        optics.blur=6f;optics.refraction=65f;optics.depth=50f;settings.choose("glassDepth","50")
-                        settings.choose("glassBlur","6");settings.choose("glassBend","65")
+                        optics.dispersion=55f;settings.choose("glassDispersion","55")
+                        optics.shine=82f;optics.edge=5f;optics.transparency=100f
+                        settings.choose("glassTransparency","100");settings.choose("glassEdge","5");settings.choose("glassShine","82")
+                        optics.blur=2f;optics.refraction=85f;optics.depth=78f;settings.choose("glassDepth","78")
+                        settings.choose("glassBlur","2");settings.choose("glassBend","85")
                     }){Text("Reset glass effects")}
                 }
                 HorizontalDivider()

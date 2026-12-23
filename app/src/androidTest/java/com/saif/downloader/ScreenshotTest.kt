@@ -58,6 +58,28 @@ class ScreenshotTest {
         }
         error("Local test video did not load: $filename")
     }
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    @Test fun captureGlass(){
+        // Fail on an invalid Android shader even if the app gracefully falls back.
+        android.graphics.RuntimeShader(LIQUID_LENS)
+        compose.onNodeWithContentDescription("Browser menu").performClick()
+        tap("Settings")
+        shot("00-settings")
+        tap("Customize")
+        compose.onNodeWithText("Dark").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        shot("01-settings-dark")
+        tap("Customize")
+        compose.onNodeWithText("Clear glass").performScrollTo().performClick()
+        shot("02-clear-glass")
+        compose.onNodeWithContentDescription("Back").performClick()
+        shot("03-settings-clear")
+        compose.onNodeWithContentDescription("Back").performClick()
+        shot("04-home")
+        compose.onNodeWithContentDescription("Browser menu").performClick()
+        shot("05-menu")
+    }
+
     @Test fun captureActualApp(){
         compose.onNodeWithContentDescription("Browser menu").performClick()
         tap("Settings")

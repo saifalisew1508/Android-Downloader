@@ -35,7 +35,7 @@ jobs:
       - run: node scripts/preload.test.cjs
       - run: node scripts/feed.test.cjs
       - run: gradle :app:assembleDebug :app:testDebugUnitTest -PdeviceApks --no-daemon
-      - if: github.event_name == 'workflow_dispatch'
+      - if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[glass-test]')
         run: gradle :app:assembleDebugAndroidTest --no-daemon
       - name: Verify native payloads
         run: python3 scripts/device_apks.py
@@ -55,7 +55,7 @@ jobs:
           path: devices/x86_64/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[glass-test]')
         with:
           name: android-downloader-test-apk
           path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -109,7 +109,7 @@ jobs:
           name: play-download-sizes
           path: sizes.csv
   emulator-tests:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[glass-test]')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -141,7 +141,7 @@ jobs:
           profile: pixel_5
           emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -cores 2
           disable-animations: true
-          script: bash scripts/capture-screens.sh
+          script: VELOX_GLASS_TEST=${{ contains(github.event.head_commit.message, '[glass-test]') }} bash scripts/capture-screens.sh
       - name: Retry on a fresh emulator if the first attempt failed
         if: steps.emulator_first.outcome == 'failure'
         uses: reactivecircus/android-emulator-runner@v2
@@ -152,7 +152,7 @@ jobs:
           profile: pixel_5
           emulator-options: -no-window -gpu swiftshader_indirect -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -cores 2
           disable-animations: true
-          script: bash scripts/capture-screens.sh
+          script: VELOX_GLASS_TEST=${{ contains(github.event.head_commit.message, '[glass-test]') }} bash scripts/capture-screens.sh
       - name: Upload UI screenshots
         if: always()
         uses: actions/upload-artifact@v4

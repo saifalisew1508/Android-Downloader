@@ -117,6 +117,12 @@ run_test(){
   timeout 150 adb shell am instrument -w -r -e class "com.saif.downloader.ScreenshotTest#$method" com.saif.downloader.test/androidx.test.runner.AndroidJUnitRunner | tee "$logdir/$method.log"
   grep -q 'OK (1 test)' "$logdir/$method.log"
 }
+if [[ "${VELOX_GLASS_TEST:-}" == "true" ]]; then
+  run_test captureGlass
+  collect_frames
+  test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 6
+  exit 0
+fi
 run_test captureActualApp
 adb exec-out run-as com.saif.downloader cat files/verified-output.mp4 > "$fixture/downloaded.mp4"
 cmp "$fixture/sample.mp4" "$fixture/downloaded.mp4"

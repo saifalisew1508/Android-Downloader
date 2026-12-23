@@ -28,12 +28,13 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 
 internal class Optics(settings:AppSettings){
+    var dispersion by mutableFloatStateOf(settings.choice("glassDispersion","55").toFloatOrNull()?.coerceIn(0f,100f)?:55f)
     var transparency by mutableFloatStateOf(settings.choice("glassTransparency","100").toFloatOrNull()?.coerceIn(0f,100f)?:100f)
-    var edge by mutableFloatStateOf(settings.choice("glassEdge","4").toFloatOrNull()?.coerceIn(0f,35f)?:4f)
-    var shine by mutableFloatStateOf(settings.choice("glassShine","65").toFloatOrNull()?.coerceIn(0f,100f)?:65f)
-    var depth by mutableFloatStateOf(settings.choice("glassDepth","50").toFloatOrNull()?.coerceIn(0f,100f)?:50f)
-    var blur by mutableFloatStateOf(settings.choice("glassBlur","6").toFloatOrNull()?.coerceIn(0f,24f)?:6f)
-    var refraction by mutableFloatStateOf(settings.choice("glassBend","65").toFloatOrNull()?.coerceIn(0f,100f)?:65f)
+    var edge by mutableFloatStateOf(settings.choice("glassEdge","5").toFloatOrNull()?.coerceIn(0f,35f)?:5f)
+    var shine by mutableFloatStateOf(settings.choice("glassShine","82").toFloatOrNull()?.coerceIn(0f,100f)?:82f)
+    var depth by mutableFloatStateOf(settings.choice("glassDepth","78").toFloatOrNull()?.coerceIn(0f,100f)?:78f)
+    var blur by mutableFloatStateOf(settings.choice("glassBlur","2").toFloatOrNull()?.coerceIn(0f,24f)?:2f)
+    var refraction by mutableFloatStateOf(settings.choice("glassBend","85").toFloatOrNull()?.coerceIn(0f,100f)?:85f)
 }
 internal val LocalOptics=staticCompositionLocalOf<Optics>{error("Missing optics")}
 internal data class Backdrop(val bitmap:ImageBitmap,val origin:Offset,val bounds:IntSize)
@@ -79,7 +80,11 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
     var location by remember{mutableStateOf(Offset.Zero)}
     var bounds by remember{mutableStateOf(IntSize.Zero)}
     val layer=if(useLens)rememberGraphicsLayer()else null
-    val effect=if(useLens&&Build.VERSION.SDK_INT>=31)glassEffect(bounds,radius)else null
+    val optics=LocalOptics.current
+    val pad=if(useLens)with(androidx.compose.ui.platform.LocalDensity.current){
+        minOf(radius*.18f+optics.blur,24f).dp.roundToPx()
+    }else 0
+    val effect=if(useLens&&Build.VERSION.SDK_INT>=31)glassEffect(bounds,radius,pad)else null
     val tracking=if(useLens)Modifier.onGloballyPositioned{
         location=it.positionOnScreen()
         bounds=it.size
@@ -102,29 +107,43 @@ internal fun Modifier.lens(radius:Int=24,tint:Color=MaterialTheme.colorScheme.su
                 Color(0xff739dff).copy(alpha=.19f),Color.Transparent),
                 Offset.Zero,Offset(size.width*.84f,size.height*1.45f)) else null
             val rim=Stroke(px)
+            val extent=IntSize(size.width.toInt()+2*pad,size.height.toInt()+2*pad)
+            val margin=Offset(pad.toFloat(),pad.toFloat())
+            val fallback=!useLens || Build.VERSION.SDK_INT<33 || effect==null || fill>.5f
+            val shoulder=Brush.linearGradient(listOf(Color.White,Color.Transparent,
+                Color(0xff081838).copy(alpha=.56f),Color.Transparent,Color(0xffc6edff)),
+                Offset.Zero,Offset(size.width,size.height))
             onDrawWithContent{
                 if(layer!=null&&size.minDimension>0f){
                     layer.renderEffect=effect
-                    layer.record{
+                    layer.record(size=extent){
                         if(image!=null){
-                            val shift=image.origin-location
+                            val shift=image.origin-location+margin
                             translate(shift.x,shift.y){drawImage(image.bitmap,dstSize=image.bounds)}
                         }else if(plane!=null){
-                            val shift=scene.origin-location
+                            val shift=scene.origin-location+margin
                             translate(shift.x,shift.y){drawLayer(plane)}
                         }
                     }
-                    drawLayer(layer)
+                    translate(-margin.x,-margin.y){drawLayer(layer)}
                 }
                 if(fill>0f)drawRect(tint.copy(alpha=fill))
                 if(ice!=null && fill>0f)drawRect(ice,alpha=fill)
-                if(r>0f && luster>0f && px>0f){
+                if(fallback && r>0f && luster>0f){
+                    // Soft reflections for surfaces without a usable wallpaper.
+                    for(i in 1..6){
+                        val width=r*.12f*i
+                        drawRoundRect(shoulder,cornerRadius=CornerRadius(r),style=Stroke(width),
+                            alpha=luster*.048f*(7-i)/6f)
+                    }
+                }
+                if(fallback && r>0f && luster>0f && px>0f){
                     val gloss=Stroke(px*1.6f)
                     drawRoundRect(glint,cornerRadius=CornerRadius(r),style=gloss,alpha=luster)
                     drawRoundRect(bounce,cornerRadius=CornerRadius(r),style=gloss,alpha=luster*.86f)
                 }
                 drawContent()
-                if(px>0f&&size.minDimension>px)drawRoundRect(edge,Offset(px/2,px/2),Size(size.width-px,size.height-px),
+                if(fallback&&px>0f&&size.minDimension>px)drawRoundRect(edge,Offset(px/2,px/2),Size(size.width-px,size.height-px),
                     CornerRadius((r-px/2).coerceAtLeast(0f)),style=rim)
             }
         }
@@ -183,7 +202,12 @@ internal fun Modifier.glassMotion():Modifier{
         drawContent()
         val intensity=pressure.value.coerceIn(0f,1f)
         if(intensity>.01f&&size.minDimension>0){
-            val spot=Brush.radialGradient(listOf(Color.White.copy(alpha=.29f*intensity),Color.Transparent),point,size.minDimension*1.65f)
+            val spot=Brush.radialGradient(
+                0f to Color.White.copy(alpha=.17f*intensity),
+                .54f to Color.Transparent,
+                .71f to Color(0xffc7efff).copy(alpha=.13f*intensity),
+                1f to Color.Transparent,
+                center=point,radius=size.minDimension*(.24f+intensity))
             drawRoundRect(spot,cornerRadius=CornerRadius(size.minDimension/2))
         }
     }
@@ -191,7 +215,7 @@ internal fun Modifier.glassMotion():Modifier{
 
 @androidx.annotation.RequiresApi(31)
 @Composable
-private fun glassEffect(bounds:IntSize,radius:Int):androidx.compose.ui.graphics.RenderEffect?{
+private fun glassEffect(bounds:IntSize,radius:Int,pad:Int):androidx.compose.ui.graphics.RenderEffect?{
     val optics=LocalOptics.current
     val blur=with(androidx.compose.ui.platform.LocalDensity.current){optics.blur.dp.toPx()}
     val r=with(androidx.compose.ui.platform.LocalDensity.current){radius.dp.toPx()}.coerceAtMost(minOf(bounds.width,bounds.height)/2f)
@@ -199,11 +223,12 @@ private fun glassEffect(bounds:IntSize,radius:Int):androidx.compose.ui.graphics.
     val depth=optics.depth/100f
     val shine=optics.shine/100f
     val rim=with(androidx.compose.ui.platform.LocalDensity.current){(optics.edge/10f).dp.toPx()}
-    return remember(bounds,r,blur,bend,depth,shine,rim){
+    val separation=optics.dispersion/100f
+    return remember(bounds,r,blur,bend,depth,shine,rim,pad,separation){
         if(r<=0f)return@remember null
         val soft=if(blur>0f)android.graphics.RenderEffect.createBlurEffect(blur,blur,android.graphics.Shader.TileMode.CLAMP) else null
-        val lens=if(Build.VERSION.SDK_INT>=33&&(bend*depth>0f||shine>0f))
-            try{Refraction.effect(bounds,r,bend,depth,shine,rim)}catch(_:IllegalArgumentException){null}
+        val lens=if(Build.VERSION.SDK_INT>=33&&(bend*depth>0f||shine>0f||rim>0f))
+            try{Refraction.effect(bounds,r,bend,depth,shine,rim,pad,separation)}catch(_:IllegalArgumentException){null}
         else null
         when{
             lens!=null&&soft!=null->android.graphics.RenderEffect.createChainEffect(lens,soft)
@@ -214,39 +239,18 @@ private fun glassEffect(bounds:IntSize,radius:Int):androidx.compose.ui.graphics.
 
 @androidx.annotation.RequiresApi(33)
 private object Refraction {
-    private val shader by lazy {try{android.graphics.RuntimeShader("""
-        uniform shader source;
-        uniform float2 bounds;
-        uniform float radius;
-        uniform float strength;
-        uniform float depth;
-        uniform float shine;
-        uniform float rim;
-        half4 main(float2 p) {
-            float2 q=p-bounds*0.5;
-            // A rounded box with a curved transition from the flat center to the rim.
-            float2 delta=abs(q)-bounds*0.5+radius;
-            float2 corner=max(delta,0.0);
-            float dist=length(corner);
-            float inset=max(0.0,radius-dist-min(max(delta.x,delta.y),0.0));
-            float2 n=sign(q)*corner/max(dist,0.001);
-            float band=max(1.0,radius*0.32);
-            float slope=1.0-smoothstep(0.0,band,inset);
-            float height=sqrt(max(0.0,1.0-slope*slope));
-            // Refract along the lens normal. Depth controls both optical path and shoulder width.
-            float travel=band*depth*strength*slope*(0.80+0.45*height);
-            float2 uv=clamp(p-n*travel,float2(0.5),bounds-0.5);
-            half4 color=source.eval(uv);
-            float facing=dot(n,float2(-0.55,-0.835));
-            float reflection=pow(max(0.0,facing),5.0)+0.55*pow(max(0.0,-facing),6.0);
-            float line=1.0-smoothstep(0.0,max(0.01,rim),inset);
-            float spec=rim>0.0 ? shine*line*(0.06+0.88*reflection) : 0.0;
-            return half4(mix(color.rgb,half3(color.a),half(clamp(spec,0.0,1.0))),color.a);
+    private val shader by lazy {
+        try { android.graphics.RuntimeShader(LIQUID_LENS) }
+        catch(e:IllegalArgumentException){
+            android.util.Log.w("VeloxGlass","Using fallback reflections",e)
+            null
         }
-    """.trimIndent())}catch(_:IllegalArgumentException){null}}
-    fun effect(bounds:IntSize,r:Float,bend:Float,depth:Float,shine:Float,rim:Float):android.graphics.RenderEffect?{
+    }
+    fun effect(bounds:IntSize,r:Float,bend:Float,depth:Float,shine:Float,rim:Float,pad:Int,separation:Float):android.graphics.RenderEffect?{
         val shader=this.shader?:return null
         shader.setFloatUniform("bounds",bounds.width.toFloat(),bounds.height.toFloat())
+        shader.setFloatUniform("pad",pad.toFloat())
+        shader.setFloatUniform("separation",separation)
         shader.setFloatUniform("radius",r)
         shader.setFloatUniform("strength",bend)
         shader.setFloatUniform("depth",depth)
