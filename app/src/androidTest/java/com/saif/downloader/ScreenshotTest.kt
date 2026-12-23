@@ -71,8 +71,11 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("Browser menu").performClick()
         shot("03-browser-menu")
         tap("Extensions")
+        compose.onNodeWithText("Velox Extensions").assertExists()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Velox Picks").fetchSemanticsNodes().any{!it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)}}
+        tap("Velox Picks")
         compose.waitUntil(15000){compose.onAllNodesWithText("uBlock Origin").fetchSemanticsNodes().isNotEmpty()}
-        // The menu screenshot covers the glass groups. Extension installation UI is still asserted.
+        shot("03b-velox-extensions")
         instrumentation.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         compose.onNodeWithContentDescription("Browser menu").performClick()
         tap("More")

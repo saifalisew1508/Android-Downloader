@@ -13,3 +13,12 @@ internal enum class TabSurface {
             if(fromWindow || url.isNotBlank()) WEB else HOME
     }
 }
+
+// An opener is a live tab identity, never an index or a URL to reload.
+internal enum class BackTarget { HISTORY, OPENER, HOME }
+internal fun backTarget(history:Boolean, opener:String?, privateMode:Boolean, live:List<Pair<String,Boolean>>):BackTarget =
+    when {
+        history -> BackTarget.HISTORY
+        opener!=null && live.any{it.first==opener && it.second==privateMode} -> BackTarget.OPENER
+        else -> BackTarget.HOME
+    }

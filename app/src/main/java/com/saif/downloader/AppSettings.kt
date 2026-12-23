@@ -182,6 +182,15 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                     val api=android.os.Build.VERSION.SDK_INT
                     Box(Modifier.fillMaxWidth().padding(vertical=8.dp).glassMotion().lens(30).padding(18.dp),
                         contentAlignment=Alignment.Center){Text("Velox  ·  Glass preview",style=MaterialTheme.typography.titleMedium)}
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text("Transparency · "+optics.transparency.toInt()+"%",Modifier.weight(1f))
+                        TextButton(onClick={
+                            optics.transparency=100f;optics.blur=0f
+                            settings.choose("glassTransparency","100");settings.choose("glassBlur","0")
+                        }){Text("Clear glass")}
+                    }
+                    Slider(value=optics.transparency,onValueChange={optics.transparency=it.toInt().toFloat()},
+                        valueRange=0f..100f,onValueChangeFinished={settings.choose("glassTransparency",optics.transparency.toInt().toString())})
                     Text("Blur · "+optics.blur.toInt()+" dp")
                     Slider(value=optics.blur,onValueChange={optics.blur=it.toInt().toFloat()},valueRange=0f..24f,steps=23,
                         enabled=api>=31,onValueChangeFinished={settings.choose("glassBlur",optics.blur.toInt().toString())})
@@ -199,8 +208,8 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                         onValueChangeFinished={settings.choose("glassShine",optics.shine.toInt().toString())})
                     if(api<33)Text("Blur requires Android 12. Refraction requires Android 13.",style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={
-                        optics.shine=65f;optics.edge=6f
-                        settings.choose("glassEdge","6");settings.choose("glassShine","65")
+                        optics.shine=65f;optics.edge=4f;optics.transparency=100f
+                        settings.choose("glassTransparency","100");settings.choose("glassEdge","4");settings.choose("glassShine","65")
                         optics.blur=6f;optics.refraction=65f;optics.depth=50f;settings.choose("glassDepth","50")
                         settings.choose("glassBlur","6");settings.choose("glassBend","65")
                     }){Text("Reset glass effects")}

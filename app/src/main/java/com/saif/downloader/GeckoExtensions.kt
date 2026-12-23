@@ -23,7 +23,6 @@ import coil.imageLoader
 
 private val addonArt=java.util.concurrent.ConcurrentHashMap<String,String>()
 
-private val recommendations=listOf("uBlock Origin" to "ublock-origin","Ghostery" to "ghostery","AdGuard AdBlocker" to "adguard-adblocker","Dark Reader" to "darkreader","Privacy Badger" to "privacy-badger17","Video Background Play Fix" to "video-background-play-fix","ClearURLs" to "clearurls","Decentraleyes" to "decentraleyes")
 private val installedArt=android.util.LruCache<String,android.graphics.Bitmap>(32)
 private fun WebExtension.artKey()=id+"@"+metaData?.version
 internal fun warmInstalled(ext:WebExtension,ready:(android.graphics.Bitmap)->Unit={}){
@@ -57,21 +56,19 @@ internal fun warmIcons(context:android.content.Context,scope:kotlinx.coroutines.
     scope.launch{
         kotlinx.coroutines.delay(500)
         searchEngines.filterKeys{it!="Google"}.values.forEach{warm(providerArt(android.net.Uri.parse(it).host))}
-        recommendations.chunked(3).forEach{batch->
-            kotlinx.coroutines.coroutineScope{batch.forEach{(_,slug)->launch{artwork(context,slug)?.let{warm(it)}}}}
-        }
     }
 }
 
 @Composable
-internal fun AddonIcon(extension:WebExtension?,slug:String?=null){
+internal fun AddonIcon(extension:WebExtension?,slug:String?=null,iconUrl:String?=null){
     val context=LocalContext.current.applicationContext
     var bitmap by remember(extension){mutableStateOf(extension?.let{installedArt.get(it.artKey())})}
     val size=Modifier.size(32.dp)
     LaunchedEffect(extension){
         if(extension!=null && bitmap==null)warmInstalled(extension){bitmap=it}
     }
-    val url by produceState<String?>(slug?.let{addonArt[it]},slug){
+    val url by produceState<String?>(iconUrl?:slug?.let{addonArt[it]},slug,iconUrl){
+        if(iconUrl!=null){value=iconUrl;return@produceState}
         if(slug!=null && extension==null)value=withContext(Dispatchers.IO){artwork(context,slug)}
     }
     val image=bitmap
@@ -87,19 +84,63 @@ internal fun AddonIcon(extension:WebExtension?,slug:String?=null){
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
+fun GeckoExtensions(browser:GeckoBrowser,initial:String="",onClose:()->Unit){
     val controller=browser.controller
     val context=LocalContext.current
     var installed by remember{mutableStateOf(browser.addons.installedList)}
     var status by remember{mutableStateOf("Loading installed extensions…")}
     var busy by remember{mutableStateOf(false)}
-    fun refresh(){
-        controller.list().accept({list->installed=list.orEmpty().filter{it.id!="media-bridge@android-downloader.local"};browser.addons.update(installed);busy=false;status=""},{error->busy=false;status=error?.message?:"Could not list extensions"})
+    val scope=rememberCoroutineScope()
+    var section by remember{mutableStateOf(if(browser.manageId.isBlank())"Explore" else "Installed")}
+    fun refresh(note:String=""){
+        controller.list().accept({list->
+            installed=list.orEmpty().filter{it.id!="media-bridge@android-downloader.local"}
+            browser.addons.update(installed)
+            busy=false;status=note
+        },{error->busy=false;status=error?.message?:"Could not list extensions"})
     }
-    fun install(url:String){
-        if(busy)return
-        busy=true;status="Installing signed extension…"
-        controller.install(url,WebExtensionController.INSTALLATION_METHOD_MANAGER).accept({refresh()},{error->busy=false;status="Installation failed: "+(error?.message?:"Unknown error")})
+    fun install(url:String,temp:java.io.File?=null){
+        busy=true;status="Checking signed extension…"
+        try{
+            controller.install(url,WebExtensionController.INSTALLATION_METHOD_MANAGER).accept({ext->
+                temp?.delete();refresh("Installed "+(ext?.metaData?.name?:"extension"))
+            },{error->temp?.delete();busy=false;status="Installation failed. "+(error?.message?:"Check compatibility and signing.")})
+        }catch(_:Exception){temp?.delete();busy=false;status="Cannot open this extension."}
+    }
+    val picker=androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null&&!busy){
+            busy=true;status="Reading extension…"
+            scope.launch{
+                var temp:java.io.File?=null
+                try{
+                    require(uri.scheme=="content")
+                    withContext(Dispatchers.IO){
+                        val output=java.io.File.createTempFile("velox-import-",".xpi",context.cacheDir)
+                        temp=output
+                        requireNotNull(context.contentResolver.openInputStream(uri)).use{input->
+                            output.outputStream().use{out->
+                                val buf=ByteArray(32768)
+                                var total=0L
+                                while(true){
+                                    val n=input.read(buf)
+                                    if(n<0)break
+                                    total+=n
+                                    require(total<=64L*1024*1024)
+                                    out.write(buf,0,n)
+                                }
+                            }
+                        }
+                        java.util.zip.ZipFile(output).use{require(it.getEntry("manifest.json")!=null)}
+                    }
+                    val file=requireNotNull(temp)
+                    install(android.net.Uri.fromFile(file).toString(),file)
+                    temp=null
+                }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                catch(_:Exception){busy=false;status="Select a valid signed XPI up to 64 MiB."}
+                finally{temp?.delete()}
+            }
+        }
     }
     fun permissionDialog(name:String,permissions:Array<out String>,origins:Array<out String>,data:Array<out String>,answer:(Boolean)->Unit){
         val description=(permissions.toList()+origins.toList()+data.map{"Data: "+it}).joinToString("\n").ifBlank{"No additional permissions listed"}
@@ -124,20 +165,53 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
                 return result
             }
         })
-        refresh()
+        busy=true;refresh()
         onDispose{controller.setPromptDelegate(null)}
     }
     fun back(){if(browser.manageId.isNotBlank())browser.manageId="" else onClose()}
     androidx.activity.compose.BackHandler{if(!busy)back()}
-    Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
+    Surface(Modifier.fillMaxSize(),color=if(LocalPlane.current!=null)androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background){
         Column{
         Row(Modifier.fillMaxWidth().height(60.dp),verticalAlignment=Alignment.CenterVertically){
             IconButton(onClick={back()},enabled=!busy){Icon(Icons.Default.ArrowBack,"Back")}
-            Text(installed.firstOrNull{it.id==browser.manageId}?.metaData?.name?:"Extensions",Modifier.padding(start=14.dp),style=MaterialTheme.typography.headlineSmall)
+            coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(32.dp))
+            Text(installed.firstOrNull{it.id==browser.manageId}?.metaData?.name?:"Velox Extensions",Modifier.weight(1f).padding(horizontal=10.dp),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,style=MaterialTheme.typography.titleLarge)
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            if(installed.isNotEmpty())item{Text("Installed",style=MaterialTheme.typography.titleMedium)}
-            if(status.isNotBlank())item{Text(status);if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())}
+        if(browser.manageId.isBlank()){
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                listOf("Explore","Velox Picks","Installed","Import").forEach{tab->
+                    FilterChip(selected=section==tab,onClick={section=tab;status=""},enabled=!busy,
+                        label={Text(if(tab=="Installed")"Installed (${installed.size})" else tab)})
+                }
+            }
+        }
+        if(status.isNotBlank())Text(status,Modifier.padding(horizontal=16.dp,vertical=6.dp),style=MaterialTheme.typography.bodySmall)
+        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(browser.manageId.isBlank()&&section=="Import"){
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp)){
+                Text("Import a signed extension",style=MaterialTheme.typography.titleLarge)
+                Text("Choose a compatible XPI file up to 64 MiB. Review the requested permissions before installing.",Modifier.padding(vertical=12.dp))
+                Button(enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("Choose XPI file")}
+                var xpi by remember{mutableStateOf("")}
+                OutlinedTextField(xpi,{xpi=it.trim().take(4096)},label={Text("Signed XPI download URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                Text("Only HTTPS download links from addons.mozilla.org are accepted.",style=MaterialTheme.typography.bodySmall)
+                OutlinedButton(enabled=!busy&&ExtensionCatalog.signedSource(xpi),onClick={install(xpi)}){Text("Install from URL")}
+            }
+        }else if(browser.manageId.isBlank()&&section!="Installed"){
+            StoreBrowser(initial,section=="Velox Picks",installed,busy,{browser.manageId=it}){row->
+                busy=true;status="Checking compatibility…"
+                scope.launch{
+                    try{
+                        val resolved=withContext(Dispatchers.IO){ExtensionCatalog.resolve(row)}
+                        if(installed.any{it.id==resolved.id}){
+                            browser.manageId=resolved.id;status="";busy=false
+                        }else install(resolved.download)
+                    }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(_:Exception){busy=false;status="Could not find an Android-compatible package. Check your connection or search Explore."}
+                }
+            }
+        }else LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            if(installed.isEmpty()&&!busy)item{Text("No extensions installed. Choose Explore to find one.")}
             items(installed.filter{browser.manageId.isBlank() || it.id==browser.manageId}){ext->
                 val meta=ext.metaData
                 GlassPanel(Modifier.fillMaxWidth()){
@@ -164,7 +238,12 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
                                 AlertDialog.Builder(context).setTitle("Permissions").setMessage(grants.distinct().joinToString("\n").ifBlank{"No permissions listed"}).setPositiveButton("Close",null).show()
                             }){Text("Permissions")}
                         }
-                        Row{
+                        TextButton(enabled=!busy,onClick={
+                            busy=true;status="Checking for updates…"
+                            controller.update(ext).accept({updated->refresh(if(updated==null)"Already up to date." else "Extension updated.")},
+                                {e->busy=false;status=e?.message?:"Update failed."})
+                        }){Text("Check for updates")}
+                        Row(Modifier.horizontalScroll(rememberScrollState())){
                             meta?.optionsPageUrl?.let{url->TextButton(onClick={browser.manageId="";browser.newTab(url);onClose()},enabled=!busy){Text("Settings")}}
                             TextButton(enabled=!busy,onClick={AlertDialog.Builder(context).setTitle("Remove extension?").setPositiveButton("Remove"){_,_->busy=true;controller.uninstall(ext).accept({browser.manageId="";refresh()},{e->busy=false;status=e?.message?:"Remove failed"})}.setNegativeButton("Cancel",null).show()}){Text("Remove")}
                             TextButton(onClick={browser.manageId="";browser.newTab("https://addons.mozilla.org/firefox/addon/"+android.net.Uri.encode(ext.id)+"/abuse/");onClose()}){Text("Report")}
@@ -172,19 +251,7 @@ fun GeckoExtensions(browser:GeckoBrowser,onClose:()->Unit){
                     }
                 }
             }
-            if(browser.manageId.isBlank()){
-            item{Text("Recommended",style=MaterialTheme.typography.titleLarge)}
-            items(recommendations){(name,slug)->
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){AddonIcon(installed.firstOrNull{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},slug);Text(name,Modifier.weight(1f));IconButton(enabled=!busy&&installed.none{it.metaData?.amoListingUrl?.contains("/addon/"+slug+"/")==true},onClick={install("https://addons.mozilla.org/firefox/downloads/latest/"+slug+"/latest.xpi")}){Icon(Icons.Default.Add,"Install "+name)}}
-            }
-            item{
-                var xpi by remember{mutableStateOf("")}
-                OutlinedTextField(xpi,{xpi=it},label={Text("Mozilla Add-ons signed XPI URL")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                Button(enabled=!busy&&xpi.startsWith("https://addons.mozilla.org/"),onClick={install(xpi)}){Text("Install from URL")}
-            }
         }
-        }
-        Button(onClick={browser.newTab("https://addons.mozilla.org/android/");onClose()},modifier=Modifier.fillMaxWidth().padding(16.dp)){Text("Find more extensions")}
         }
     }
 }

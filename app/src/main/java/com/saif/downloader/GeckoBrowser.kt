@@ -41,6 +41,7 @@ internal object GeckoHost {
 
 class GeckoTab(val session:GeckoSession, initial:String, val privateMode:Boolean){
     internal var surface by mutableStateOf(TabSurface.initial(initial,false))
+    internal var openerKey:String?=null
     val previewKey=java.util.UUID.randomUUID().toString()
     var url by mutableStateOf(initial)
     var title by mutableStateOf("")
@@ -311,7 +312,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     fun newTab(url:String="",privateMode:Boolean=false){
         createTab(url,privateMode,false)
     }
-    private fun createTab(url:String,privateMode:Boolean,fromWindow:Boolean):GeckoSession?{
+    private fun createTab(url:String,privateMode:Boolean,fromWindow:Boolean,opener:String?=null):GeckoSession?{
         if(tabs.count{it.privateMode==privateMode}>=20&&!initializing){
             android.widget.Toast.makeText(context,"Close a tab to open another",0).show()
             return null
@@ -319,6 +320,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val session=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(privateMode).build())
         session.settings.setUseTrackingProtection(settings.choice("protection","Standard")!="Off")
         val tab=GeckoTab(session,url,privateMode)
+        tab.openerKey=opener
         tab.surface=TabSurface.initial(url,fromWindow)
         tab.deferredLoad=initializing && tabs.isNotEmpty() && url.isNotBlank()
         tab.waitingForBridge=!fromWindow&&!bridgeReady&&url.isNotBlank()
@@ -358,7 +360,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                 if(closed||tab!==tabs.getOrNull(selected))return null
                 if(uri.isNotBlank()&&uri!="about:blank"&&validatedUrl(uri)==null)return null
                 // Gecko opens the child itself and preserves the target window relationship.
-                val child=createTab(uri.takeUnless{it=="about:blank"}.orEmpty(),privateMode,true)?:return null
+                val child=createTab(uri.takeUnless{it=="about:blank"}.orEmpty(),privateMode,true,tab.previewKey)?:return null
                 return GeckoResult.fromValue(child)
             }
             override fun onLocationChange(session:GeckoSession,url:String?,perms:MutableList<GeckoSession.PermissionDelegate.ContentPermission>,hasUserGesture:Boolean){
@@ -414,7 +416,23 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         current.surface=TabSurface.WEB
         current.favicon=null;current.waitingForBridge=false;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.resetFeed();current.sources.clear();current.cache.clear();current.generation++;current.pageTitle="";current.pagePoster=null;current.title="";current.url=target;current.session.loadUri(target);persist()
     }
-    fun home(){current.surface=TabSurface.HOME;current.waitingForBridge=false;current.title="";current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.resetFeed();current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
+    private fun destination(tab:GeckoTab)=backTarget(tab.back,tab.openerKey,tab.privateMode,
+        tabs.map{it.previewKey to it.privateMode})
+    internal fun canReturn(tab:GeckoTab)=destination(tab)!=BackTarget.HOME
+    internal fun goBack(tab:GeckoTab){
+        if(closed || tabs.getOrNull(selected)!==tab)return
+        when(destination(tab)){
+            BackTarget.HISTORY -> tab.session.goBack()
+            BackTarget.OPENER -> {
+                val parent=tabs.first{it.previewKey==tab.openerKey}
+                val childIndex=selected
+                activate(parent)
+                closeTab(childIndex)
+            }
+            BackTarget.HOME -> home()
+        }
+    }
+    fun home(){current.openerKey=null;current.surface=TabSurface.HOME;current.waitingForBridge=false;current.title="";current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.previewImage=null;current.resetFeed();current.sources.clear();current.cache.clear();current.generation++;current.url="";current.session.loadUri("about:blank");persist()}
     fun reload(){if(current.waitingForBridge)return;current.loadProgress=4;current.pageTitle="";current.pagePoster=null;current.hideToolbar=false;current.highlights="";current.scrolled=0;current.resetFeed();current.sources.clear();current.cache.clear();current.generation++;current.session.reload()}
     private var pending:GeckoTab?=null
     private var oldIndex=0
@@ -546,7 +564,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             }
         }finally{busy=false}
     }
-    BackHandler(tab.surface==TabSurface.WEB){if(tab.back)tab.session.goBack()else browser.home()}
+    BackHandler(tab.surface==TabSurface.WEB){browser.goBack(tab)}
     if(dialog=="History"||dialog=="Bookmarks"){
         LibraryScreen(browser,settings,dialog){dialog=""}
         return

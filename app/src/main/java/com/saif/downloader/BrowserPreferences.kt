@@ -74,7 +74,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         "Notifications"->if(context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())"Allowed" else "Not allowed"
         "Network"->"Private DNS and VPN"
         "Download Settings"->"Storage, Wi-Fi, history and MP4 conversion"
-        "Extensions"->"uBlock Origin, Ghostery and AdGuard"
+        "Extensions"->"Velox Extensions · Explore, install and manage"
         else->""
     }
     @Composable fun toggle(label:String,key:String,default:Boolean=false,save:(Boolean)->Unit={settings.setFlag(key,it)}){
@@ -97,7 +97,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         }
     }
     if(section=="DNS over HTTPS"){GeckoDnsDialog(browser,settings){back()};return}
-    if(sheet=="Extensions"){GeckoExtensions(browser){sheet=""};return}
+    if(sheet=="Extensions"||sheet=="TranslateStore"){GeckoExtensions(browser,if(sheet=="TranslateStore")"translate" else ""){sheet=""};return}
     GlassHeaderScreen(header={
         Row(Modifier.fillMaxWidth().heightIn(min=62.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
             IconButton(onClick={back()}){Icon(Icons.Default.ArrowBack,"Back")}
@@ -312,8 +312,8 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         Text("Preferred website language",Modifier.padding(18.dp))
                         options("language",listOf("System","en","hi","ur","bn","ar","fr","de","es","it","ja","ko","pt","ru","zh"))
                     }
-                    "Translations"->Option("Find translation extensions","Browse Mozilla Add-ons"){
-                        browser.newTab("https://addons.mozilla.org/android/search/?q=translate");exit()
+                    "Translations"->Option("Find translation extensions","Search Velox Extensions"){
+                        sheet="TranslateStore"
                     }
                     "Private browsing"->{
                         toggle("Start in a private tab","private_start")

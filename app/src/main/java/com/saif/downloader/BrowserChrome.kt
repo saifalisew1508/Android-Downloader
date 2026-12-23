@@ -215,7 +215,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                     "Add bookmark"->{settings.save("bookmarks",listOf(tab.url)+settings.values("bookmarks"));android.widget.Toast.makeText(context,"Bookmarked",0).show()}
                     "Translate"->open("Translate page")
                     "Homepage"->browser.home()
-                    "Back"->if(tab.back)tab.session.goBack()else browser.home()
+                    "Back"->browser.goBack(tab)
                     "Summarize page"->open("Summary")
                     else->browser.newTab(privateMode=tab.privateMode)
                 }
@@ -308,7 +308,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         if(bottom)bar()
         if(!hidden&&!editing&&settings.choice("layoutBar","Simple")=="Expanded"){
             Row(Modifier.fillMaxWidth().background(colors.surface),horizontalArrangement=Arrangement.SpaceEvenly){
-                IconButton(onClick={tab.session.goBack()},enabled=tab.back){Icon(Icons.Default.ArrowBack,"Back")}
+                IconButton(onClick={browser.goBack(tab)},enabled=browser.canReturn(tab)){Icon(Icons.Default.ArrowBack,"Back")}
                 IconButton(onClick={tab.session.goForward()},enabled=tab.forward){Icon(Icons.Default.ArrowForward,"Forward")}
                 IconButton(onClick={open("Downloads")}){DownloadGlyph(colors.onSurface)}
             }
@@ -571,7 +571,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
                 coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)))
             }
             if(site)Row(Modifier.fillMaxWidth()){
-                action(Icons.Default.ArrowBack,"Back",tab.back){open("");tab.session.goBack()}
+                action(Icons.Default.ArrowBack,"Back",browser.canReturn(tab)){open("");browser.goBack(tab)}
                 action(Icons.Default.ArrowForward,"Forward",tab.forward){open("");tab.session.goForward()}
                 action(Icons.Default.Share,"Share"){open("");context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,tab.url),"Share"))}
                 action(Icons.Default.Refresh,"Refresh"){open("");browser.reload()}
