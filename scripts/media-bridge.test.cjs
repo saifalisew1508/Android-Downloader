@@ -120,3 +120,27 @@ scan();
 assert.equal(sent.at(-1).length,1);
 assert.equal(sent.at(-1)[0].url,"https://cdn.cdninstagram.com/cat.mp4");
 console.log("Matched public player data, separate tracks, cipher exclusion and Instagram post isolation passed");
+
+// A portrait video changes files in the same player. Canvas export is unavailable.
+doc.baseURI=doc.URL="https://media.test/watch";
+doc.querySelector=s=>s.includes("og:image")?{content:"/backup.jpg"}:null;
+doc.createElement=()=>({getContext:()=>({drawImage(){throw Error("Unavailable")}})});
+const portrait={...main,paused:false,duration:2174,currentSrc:"https://media.test/high.mp4",videoWidth:810,videoHeight:1440,
+  poster:"/cover.jpg",querySelectorAll:()=>[{src:"https://media.test/low.mp4",getAttribute:()=>"1080p"},
+    {src:"https://media.test/high.mp4",getAttribute:k=>k==="label"?"1440p 2K":null}]};
+players.splice(0,players.length,portrait);
+scan();
+const high=sent.flat().filter(x=>x.url===portrait.currentSrc).at(-1);
+assert.equal(high.frame,"");
+assert.equal(high.poster,"https://media.test/cover.jpg");
+assert.equal(high.backupPoster,"https://media.test/backup.jpg");
+assert.equal(high.sourceQuality,1440);
+portrait.currentSrc="https://media.test/low.mp4";
+portrait.videoWidth=608;portrait.videoHeight=1080;portrait.poster="";
+portrait.closest=s=>s.includes(".plyr")?{querySelector:()=>({style:{backgroundImage:'url("/local-cover.jpg")'}})}:null;
+scan();
+const low=sent.flat().filter(x=>x.url===portrait.currentSrc).at(-1);
+assert.ok(low.playerGroup&&low.playerGroup===high.playerGroup);
+assert.equal(low.sourceQuality,1080);
+assert.equal(low.poster,"https://media.test/local-cover.jpg");
+console.log("Portrait source labels, player identity and poster fallback passed");

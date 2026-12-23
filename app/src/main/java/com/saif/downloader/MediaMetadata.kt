@@ -13,7 +13,8 @@ data class MediaLinkResult(
     val isProtected:Boolean=false,val live:Boolean=false,val verified:Boolean=false,
     val estimatedBytes:Long?=null,val requiresMuxer:Boolean=false,
     val playerFile:Boolean=false,val thumbnailFrame:String?=null,val playback:Boolean=false,val request:MediaRequestContext=MediaRequestContext(),val finalUrl:String?=null,val failure:String?=null,
-    val inferred:Boolean=false,val hintSeconds:Double?=null,val published:Boolean=false
+    val inferred:Boolean=false,val hintSeconds:Double?=null,val published:Boolean=false,
+    val playerGroup:String?=null,val sourceQuality:Int?=null,val backupPoster:String?=null
 )
 
 private val mediaExtensions=setOf("mp4","m4v","webm","mkv","mov","avi","3gp","mpeg","mpg","ogv","flv","asf","wmv",
@@ -131,7 +132,7 @@ internal class PageProbeCache {
         if((!cached.verified&&age>30_000_000_000L)||
            (source.playback&&!cached.playback&&!cached.verified)||
            (cached.finalUrl!=null&&cached.finalUrl!=source.url&&age>120_000_000_000L))return null
-        cached.copy(published=source.published,inferred=source.inferred,hintSeconds=source.hintSeconds,title=source.title.ifBlank{cached.title},thumbnail=source.thumbnail?:cached.thumbnail.takeUnless{cached.inferred},
+        cached.copy(playerGroup=source.playerGroup,sourceQuality=source.sourceQuality,backupPoster=source.backupPoster,published=source.published,inferred=source.inferred,hintSeconds=source.hintSeconds,title=source.title.ifBlank{cached.title},thumbnail=source.thumbnail?:cached.thumbnail.takeUnless{cached.inferred},
             thumbnailFrame=source.thumbnailFrame?:cached.thumbnailFrame.takeUnless{cached.inferred},duration=source.duration?:cached.duration,
             width=source.width?:cached.width,height=source.height?:cached.height,playback=source.playback)
     }

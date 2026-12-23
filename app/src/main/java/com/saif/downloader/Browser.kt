@@ -486,10 +486,15 @@ fun BrowserPanel(browser:BrowserSession,onDownloads:()->Unit,onDownload:(String)
 }
 
 @Composable
-internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->Unit,onPreview:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit) {
+internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->Unit,onPreview:(MediaLinkResult)->Unit,onStream:(String,String,MediaRequestContext)->Unit,
+    files:List<MediaLinkResult> = emptyList()) {
     val context=LocalContext.current
+    var selectedFile by remember(item.url){mutableStateOf<String?>(null)}
+    val file=files.firstOrNull{it.url==selectedFile}?:item
+    val activeFile=file.copy(title=item.title,thumbnail=file.thumbnail?:item.thumbnail,
+        thumbnailFrame=file.thumbnailFrame?:item.thumbnailFrame,backupPoster=file.backupPoster?:item.backupPoster)
     var overrideName by remember(item.url,item.height){mutableStateOf("")}
-    val enriched=if(overrideName.isBlank())item else item.copy(title=overrideName)
+    val enriched=if(overrideName.isBlank())activeFile else activeFile.copy(title=overrideName)
     var editingTitle by remember(item.url){mutableStateOf(false)}
     if(editingTitle){
         var draft by remember(item.url){mutableStateOf(enriched.title)}
@@ -523,13 +528,15 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
                 val frame=remember(enriched.thumbnailFrame){runCatching{enriched.thumbnailFrame?.substringAfter(",")?.let{android.util.Base64.decode(it,android.util.Base64.DEFAULT)}?.let{BitmapFactory.decodeByteArray(it,0,it.size)}}.getOrNull()}
-                var posterFailed by remember(enriched.thumbnail){mutableStateOf(false)}
+                val posters=listOfNotNull(enriched.thumbnail,enriched.backupPoster).distinct()
+                var attempt by remember(enriched.url,posters){mutableIntStateOf(0)}
+                val poster=posters.getOrNull(attempt)
                 if(frame!=null) androidx.compose.foundation.Image(bitmap=frame.asImageBitmap(),contentDescription="Media thumbnail",modifier=Modifier.width(106.dp).height(72.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
-                else if(enriched.thumbnail!=null&&!posterFailed) AsyncImage(model=remember(enriched.thumbnail,enriched.request){
-                    coil.request.ImageRequest.Builder(context).data(enriched.thumbnail).size(384,256).apply{
+                else if(poster!=null) AsyncImage(model=remember(poster,enriched.request){
+                    coil.request.ImageRequest.Builder(context).data(poster).size(384,256).diskCachePolicy(coil.request.CachePolicy.DISABLED).apply{
                         enriched.request.headers().forEach{(name,value)->addHeader(name,value)}
                     }.build()
-                },contentDescription="Media thumbnail",onError={posterFailed=true},
+                },contentDescription="Media thumbnail",onError={if(posters.getOrNull(attempt)==poster)attempt++},
                     modifier=Modifier.width(106.dp).height(72.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
                 else Surface(Modifier.width(94.dp).height(68.dp),shape=RoundedCornerShape(12.dp),
                     color=MaterialTheme.colorScheme.primary.copy(alpha=0.15f)){
@@ -540,13 +547,15 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
                         Text(enriched.title.ifBlank{Uri.parse(enriched.url).lastPathSegment?:enriched.kind},Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=3,overflow=TextOverflow.Ellipsis)
                         Text(" ✎",color=MaterialTheme.colorScheme.primary)
                     }
-                    Text(listOfNotNull(format,quality?.resolution,
+                    Text(listOfNotNull(format,quality?.resolution?:if(enriched.kind=="Video")enriched.fileVariant().resolution else null,
                         if(enriched.live)"Live" else enriched.duration?.let{formatDuration(it)}).joinToString(" · "),
                         style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
                 }
             }
             if(!enriched.isProtected&&(enriched.verified||enriched.playerFile)){
-                MediaQualities(enriched,quality){selected=it}
+                MediaQualities(enriched,quality,files){
+                    if(files.isEmpty())selected=it else selectedFile=it.url
+                }
             }
             Row(Modifier.fillMaxWidth().clickable{showLink=true}.padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
                 Text(Uri.parse(sourceLink).host.orEmpty(),Modifier.weight(1f),maxLines=1,
@@ -563,7 +572,7 @@ internal fun MediaResultCard(item:MediaLinkResult,onDownload:(MediaLinkResult)->
             when {
                 enriched.isProtected -> Text("Protected or encrypted media cannot be saved.")
                 enriched.live -> Text("Live streams cannot be saved as a complete video.")
-                enriched.playerFile -> MediaAction("Download video"){onDownload(enriched)}
+                enriched.playerFile -> MediaAction(if(files.isEmpty())"Download video" else "Download "+enriched.fileVariant().label){onDownload(enriched)}
                 !enriched.verified -> Text(enriched.failure?:"No verified media response",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                 enriched.kind=="DASH" && quality?.dashKey==null -> Text("Only single-period MP4 presentations are supported.")
                 quality?.audioMissing==true -> Text("Missing audio playlist. Choose another quality.")

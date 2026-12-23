@@ -285,7 +285,11 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                             Uri.parse(it).host?.endsWith(".googlevideo.com")==true &&
                             Uri.parse(link).host?.endsWith(".googlevideo.com")==true
                     }
-                    val media=MediaLinkResult(link,type,published=item.optBoolean("published"),bytes=item.optLong("bytes").takeIf{it>0},inferred=item.optBoolean("inferred"),hintSeconds=item.optDouble("hintSeconds").takeIf{it.isFinite()&&it>0},title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500),audio,audio!=null))
+                    val media=MediaLinkResult(link,type,
+                        playerGroup=item.optString("playerGroup").takeIf{it.isNotBlank()&&it.length<=80}?.let{"$page#$it"},
+                        sourceQuality=item.optInt("sourceQuality").takeIf{it in 1..16384},
+                        backupPoster=validatedUrl(item.optString("backupPoster")),
+                        published=item.optBoolean("published"),bytes=item.optLong("bytes").takeIf{it>0},inferred=item.optBoolean("inferred"),hintSeconds=item.optDouble("hintSeconds").takeIf{it.isFinite()&&it>0},title=item.optString("title").take(160).ifBlank{mediaFileTitle(link)},thumbnail=poster,thumbnailFrame=frame,duration=secs,width=width,height=height,playback=item.optBoolean("playback"),request=MediaRequestContext(publicOrigin(page),item.optString("agent").take(500),audio,audio!=null))
                     val key=link+":"+(height?:0)
                     // Replace the early no-metadata observation rather than duplicating it.
                     val previous=tab.sources[key]?:if(height!=null)tab.sources.remove(link+":0") else null
@@ -293,6 +297,8 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
                     if(!media.playback&&tab.sources[key]?.playback==true)continue
                     if(previous?.published==true&&!media.published&&!media.playback)continue
                     val merged=if(previous==null)media else media.copy(
+                        playerGroup=media.playerGroup?:previous.playerGroup,sourceQuality=media.sourceQuality?:previous.sourceQuality,
+                        backupPoster=media.backupPoster?:previous.backupPoster,
                         bytes=media.bytes?:previous.bytes,title=media.title.takeUnless{it==mediaFileTitle(link)}?:previous.title,
                         thumbnail=poster?:previous.thumbnail,thumbnailFrame=frame?:previous.thumbnailFrame)
                     if(tab.sources[key]!=merged && (info==null || previous==null || !previous.playback))tab.sources[key]=merged
@@ -593,8 +599,9 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
     }
     if(dialog=="Media")ModalBottomSheet(onDismissRequest={dialog=""},containerColor=MaterialTheme.colorScheme.background,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
         Column(Modifier.fillMaxWidth().padding(16.dp)){
+            val cards=remember(results,slots){fileCards(results,slots.entries.firstOrNull{it.value==0}?.key)}
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(if(busy)"Checking media…" else if(results.isEmpty()) "Media" else "Media · ${results.size}",
+                Text(if(busy)"Checking media…" else if(results.isEmpty()) "Media" else "Media · ${cards.size}",
                     Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
                 if(!busy)TextButton(onClick={find(true)}){Text("Rescan")}
             }
@@ -610,7 +617,8 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.heightIn(max=480.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 if(tab.missingCurrent&&!busy&&results.isEmpty())item{Text("This player may use separate fragments or restricted media. Try the site’s download option.")}
-                items(results,key={"${it.url}|${it.width}|${it.height}"}){item->
+                items(cards,key={"${it.primary.url}|${it.primary.width}|${it.primary.height}"}){card->
+                    val item=card.primary
                     when(val slot=slots[item.url]){
                         null->if(item.published)Text("Current post",color=MaterialTheme.colorScheme.primary) else Unit
                         0->Text("Now playing",color=MaterialTheme.colorScheme.primary)
@@ -620,17 +628,18 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
                     val hint=item.hintSeconds
                     val mismatch=item.inferred&&seconds!=null&&hint!=null&&kotlin.math.abs(seconds-hint)>maxOf(3.0,seconds*.02)
                     val display=when{
-                        mismatch->item.copy(title=mediaFileTitle(item.url),thumbnail=null,thumbnailFrame=null)
+                        mismatch->item.copy(title=mediaFileTitle(item.url),thumbnail=null,thumbnailFrame=null,backupPoster=null)
                         item.playback||item.inferred||item.playerFile||item.kind in listOf("HLS","DASH")->{
                             val fallback=tab.pageTitle.ifBlank{tab.title}.trim().take(160)
                             val usable=fallback.isNotBlank()&&!fallback.startsWith("http",true)&&fallback!=mediaFileTitle(item.url)
                             val generic=item.title.isBlank()||item.title==mediaFileTitle(item.url)||item.title.lowercase() in listOf("player","video","video player")
                             item.copy(title=if(generic&&usable)fallback else item.title,
-                                thumbnail=if(generic)tab.pagePoster?:item.thumbnail else item.thumbnail?:tab.pagePoster)
+                                thumbnail=item.thumbnail?:tab.pagePoster,
+                                backupPoster=item.backupPoster?:tab.pagePoster)
                         }
                         else->item
                     }
-                    MediaResultCard(display,{dialog="";onVerifiedDownload(it)},{preview=it;dialog=""},{url,title,request->dialog="";onStream(url,title,request)})}
+                    MediaResultCard(display,{dialog="";onVerifiedDownload(it)},{preview=it;dialog=""},{url,title,request->dialog="";onStream(url,title,request)},card.choices)}
             }
         }
     }

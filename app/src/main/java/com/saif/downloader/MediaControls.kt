@@ -32,22 +32,24 @@ private fun mediaTint(accent:Boolean):Color {
 }
 
 @Composable
-internal fun MediaQualities(item:MediaLinkResult,choice:MediaVariant?,select:(MediaVariant)->Unit){
+internal fun MediaQualities(item:MediaLinkResult,choice:MediaVariant?,files:List<MediaLinkResult>,select:(MediaVariant)->Unit){
     val context=LocalContext.current
     val colors=MaterialTheme.colorScheme
-    val single=item.variants.isEmpty()
-    val options=if(single){
-        val label=listOfNotNull(item.width,item.height).minOrNull()?.let{"${it}p"}?:displayMediaFormat(item)
-        val rate=item.duration?.takeIf{it>0}?.let{seconds->item.bytes?.let{(it*8.0/seconds).toLong()}}
-        listOf(MediaVariant(label,rate))
-    }else item.variants
+    val direct=files.isNotEmpty()
+    val single=!direct && item.variants.isEmpty()
+    val options=when{
+        direct -> files.map{it.fileVariant()}
+        single -> listOf(item.fileVariant())
+        else -> item.variants
+    }
     LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         items(options){variant->
-            val selected=!single && choice==variant
-            val size=if(single)item.bytes?:item.estimatedBytes else
+            val selected=if(direct)item.url==variant.url else !single && choice==variant
+            val file=if(direct)files.firstOrNull{it.url==variant.url} else if(single)item else null
+            val size=if(file!=null)file.bytes?:file.estimatedBytes else
                 item.duration?.takeIf{it>0&&!item.live}?.let{seconds->variant.bandwidth?.let{(seconds*it/8).toLong()}}
             val sizeLabel=size?.takeIf{it>0}?.let{
-                (if(single&&item.bytes!=null)"" else "≈ ")+Formatter.formatShortFileSize(context,it)
+                (if(file?.bytes!=null)"" else "≈ ")+Formatter.formatShortFileSize(context,it)
             }?:"Size unknown"
             val selectable=if(single)Modifier else Modifier.glassMotion()
             Column(selectable.lens(23,mediaTint(selected),.91f,crystal=true)

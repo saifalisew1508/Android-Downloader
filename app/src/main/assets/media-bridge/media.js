@@ -1,6 +1,34 @@
 (() => {
   const sent = new Map();
-  const frames = new WeakMap();
+  const frames = new WeakMap(), playersByElement=new WeakMap(), covers=new WeakMap();
+  let sequence=0;
+  const instance=Math.random().toString(36).slice(2);
+  function group(v){
+    if(!playersByElement.has(v))playersByElement.set(v,instance+"-"+(++sequence));
+    return playersByElement.get(v);
+  }
+  function sourceQuality(v,children){
+    const source=children.find(child=>absolute(child.src)===absolute(v.currentSrc));
+    for(const field of ["label","size","res","data-quality","data-res","data-height"]){
+      const value=source?.getAttribute?.(field);
+      const match=value?.trim().match(/^(\d{3,4})p?(?:\s+(?:HD|FHD|UHD|2K|4K))?$/i);
+      if(match)return Number(match[1]);
+    }
+    return null;
+  }
+  function cover(v){
+    const player=v.closest?.(".video-js,.plyr,.jwplayer,.flowplayer,.mejs__container,[data-player]");
+    const layer=player?.querySelector?.(".vjs-poster,.plyr__poster,.jw-preview,.fp-poster,.mejs__poster,[data-poster]");
+    const image=layer?.querySelector?.("img");
+    const bg=layer&&(layer.style?.backgroundImage||(
+      typeof getComputedStyle==="function"&&getComputedStyle(layer).backgroundImage));
+    const css=bg&&bg.match(/^url\(["']?(.+?)["']?\)$/i)?.[1];
+    const old=covers.get(v);
+    const url=[v.poster,v.dataset?.poster,v.dataset?.thumbnail,v.dataset?.thumb,player?.dataset?.poster,
+      layer?.dataset?.poster,image?.currentSrc,image?.src,css].map(absolute).find(Boolean);
+    if(url)covers.set(v,{url,page:document.baseURI,src:v.currentSrc});
+    return url||(old?.page===document.baseURI&&old.src===v.currentSrc?old.url:"");
+  }
   function absolute(src) {
     if (!src) return "";
     try {
@@ -16,8 +44,8 @@
     let jpeg = "";
     try {
       const c = document.createElement("canvas");
-      c.width = 192;
-      c.height = Math.min(240, Math.max(1, Math.round(192 * v.videoHeight / v.videoWidth)));
+      c.width = Math.max(1,Math.round(256*Math.min(1,v.videoWidth/v.videoHeight)));
+      c.height = Math.max(1,Math.round(256*Math.min(1,v.videoHeight/v.videoWidth)));
       const ctx=c.getContext("2d",{willReadFrequently:true});
       ctx.drawImage(v,0,0,c.width,c.height);
       if(ctx.getImageData){
@@ -152,7 +180,8 @@
     const title=titleOf(unique?.title,session?.title,meta("og:title"),meta("twitter:title"),
       document.querySelector('main h1,article h1,h1')?.textContent,document.title);
     const poster=unique?.poster||absolute(meta("og:image"))||absolute(meta("twitter:image"))||
-      absolute(session?.artwork?.[0]?.src)||absolute(document.querySelector('link[rel="image_src"]')?.href);
+      absolute(session?.artwork?.[0]?.src)||absolute(meta("twitter:image:src"))||
+      absolute(document.querySelector('[itemprop="thumbnailUrl"]')?.content)||absolute(document.querySelector('link[rel="image_src"]')?.href);
     const players = [...document.querySelectorAll("video,audio")];
     const eligible=players.filter(v=>!v.mediaKeys&&!v.closest("[data-ad-slot],[data-ad-client],.video-ad,.ad-container,ins.adsbygoogle"));
     if(typeof window!=="undefined" && window===window.top){
@@ -168,10 +197,13 @@
     const main=playing.length===1?playing[0]:eligible.length===1?eligible[0]:
       ranked.length && (ranked[0].duration||0)>2*(ranked[1]?.duration||0)?ranked[0]:null;
     function describe(v,exact){
+      const primary=v===main||(!main&&v.duration>=60);
+      const images=[cover(v),exact?.poster,primary?poster:"",primary?absolute(meta("og:image")):""].filter(Boolean);
+      const [first="",backup=""]=[...new Set(images)];
       const local=v?.closest?.('figure')?.querySelector?.('figcaption')?.textContent;
       return {
         title:titleOf(exact?.title,v?.title,v?.getAttribute?.("data-title"),local,v===main||(!main&&v.duration>=60)?title:""),
-        poster:exact?.poster||((v===main||(!main&&v.duration>=60))?poster:"")||absolute(v?.poster||v?.dataset?.poster)
+        poster:first,backupPoster:backup
       };
     }
     const hint=main?{...describe(main,objects.find(o=>o.url&&o.url===absolute(main.currentSrc))),
@@ -191,7 +223,7 @@
         continue;
       }
       const info = describe(v,objects.find(o=>o.url&&o.url===absolute(v.currentSrc||v.src)));
-      if (v.readyState >= 1) add(v.currentSrc,{...info,playback:true,frame:frame(v),
+      if (v.readyState >= 1) add(v.currentSrc,{...info,playerGroup:group(v),sourceQuality:sourceQuality(v,children),playback:true,frame:frame(v),
         duration:Number.isFinite(v.duration)?v.duration:null,width:v.videoWidth,height:v.videoHeight});
       add(v.src,info);
       for (const source of children) add(source.src,info);
@@ -246,7 +278,7 @@
         const url=absolute(src);
         if(!url||url===document.URL||byUrl.get(url)?.playback||/\/(?:embed|player)\//i.test(url))return;
         const current=byUrl.get(url)||{};
-        byUrl.set(url,{...current,url,agent:navigator.userAgent,title:name||current.title||caption,poster:image||current.poster||poster});
+        byUrl.set(url,{...current,url,agent:navigator.userAgent,title:name||current.title||caption,poster:current.poster||image||poster});
       }
       for(const obj of objects)video(obj.url,obj.title,obj.poster);
       for(const key of ["og:video:secure_url","og:video:url","og:video","twitter:player:stream"]){
@@ -310,6 +342,6 @@
     if(e.target?.tagName==="IMG"&&e.target.naturalWidth>=320&&/(^|\.)(instagram\.com|facebook\.com|tiktok\.com|x\.com|twitter\.com|reddit\.com)$/i.test(new URL(document.baseURI).hostname))schedule();
   },true);
   setInterval(scan,10000);
-  for (const event of ["loadedmetadata","loadeddata","playing","resize"]) document.addEventListener(event,schedule,true);
+  for (const event of ["loadedmetadata","loadeddata","playing","resize","seeked","canplay"]) document.addEventListener(event,schedule,true);
   scan();
 })();

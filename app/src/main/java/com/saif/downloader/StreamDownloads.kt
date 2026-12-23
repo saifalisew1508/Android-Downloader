@@ -121,7 +121,7 @@ class StreamStore(private val context: Context) {
     fun enqueuePlayer(item:MediaLinkResult):Long{
         val id=synchronized(lock){var key=-System.currentTimeMillis();while(get(key)!=null)key--;key}
         val request=work(id)
-        val title=safeFileName(item.title.substringBefore('?').ifBlank{"Video"}).take(42)+(item.height?.let{" "+it+"p"}?:"")
+        val title=safeFileName(item.title.substringBefore('?').ifBlank{"Video"}).take(42)+(item.fileQuality()?.let{" "+it+"p"}?:"")
         PlayerFiles.pending[id]=item.url
         put(id,JSONObject().put("player",true).put("title",title).put("mime","video/mp4")
             .put("location",AppSettings(context).destination()).put("work",request.id.toString()).put("status",DownloadManager.STATUS_PENDING))
