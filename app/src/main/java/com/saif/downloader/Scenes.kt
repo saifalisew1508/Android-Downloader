@@ -19,7 +19,7 @@ import kotlin.math.*
 
 internal val scenes=listOf("Eclipse","Amber","Lagoon","Summit","Dusk","Bloom","Tide","Blush","Sky","Lilac","Plain")
 internal class SceneState(settings:AppSettings){
-    var name by mutableStateOf(settings.choice("wallpaper","Tide"))
+    var name by mutableStateOf(settings.choice("wallpaper",asset("Prism Flow.mp4")))
     var live by mutableStateOf(settings.flag("liveWall",true))
     var phase by mutableFloatStateOf(0f)
     var origin by mutableStateOf(Offset.Zero)

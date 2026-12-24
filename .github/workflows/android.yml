@@ -8,6 +8,8 @@ permissions:
   contents: read
 jobs:
   build:
+    env:
+      HAS_SIGNER: ${{ secrets.VELOX_KEYSTORE_B64 != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -59,6 +61,15 @@ jobs:
         with:
           name: android-downloader-test-apk
           path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+      - name: Assemble non-debuggable APKs for permanent signing
+        if: github.event_name == 'push' && env.HAS_SIGNER == 'true'
+        run: gradle :app:assembleRelease -PdeviceApks --no-daemon
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && env.HAS_SIGNER == 'true'
+        with:
+          name: standalone-release
+          path: app/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
   play:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -201,6 +212,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $test = Start-Process portable/Velox.exe -ArgumentList '--self-test' -Wait -PassThru
           if ($test.ExitCode) { exit $test.ExitCode }
+          foreach ($video in Get-ChildItem backgrounds/windows -Filter *.mp4) {
+            if ((Get-FileHash $video.FullName).Hash -ne (Get-FileHash "portable/backgrounds/$($video.Name)").Hash) { throw "Wallpaper mismatch" }
+          }
           Compress-Archive -Path portable/* -DestinationPath "Velox-$v-windows-x64.zip"
           $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $compiler)) {

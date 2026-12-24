@@ -219,8 +219,8 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                         optics.dispersion=55f;settings.choose("glassDispersion","55")
                         optics.shine=82f;optics.edge=5f;optics.transparency=100f
                         settings.choose("glassTransparency","100");settings.choose("glassEdge","5");settings.choose("glassShine","82")
-                        optics.blur=2f;optics.refraction=85f;optics.depth=78f;settings.choose("glassDepth","78")
-                        settings.choose("glassBlur","2");settings.choose("glassBend","85")
+                        optics.blur=0f;optics.refraction=85f;optics.depth=78f;settings.choose("glassDepth","78")
+                        settings.choose("glassBlur","0");settings.choose("glassBend","85")
                     }){Text("Reset glass effects")}
                 }
                 HorizontalDivider()

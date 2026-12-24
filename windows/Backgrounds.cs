@@ -27,6 +27,8 @@ sealed partial class Browser {
                 menu.Items.Add(Path.GetFileName(path),null,(_,_)=>ApplyBackground(path));
         }
         menu.Items.Add("Reset to Google",null,(_,_)=>ApplyBackground(null));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Check for updates",null,(_,_)=>CheckUpdates(true));
         menu.Show(System.Windows.Forms.Cursor.Position);
     }
 

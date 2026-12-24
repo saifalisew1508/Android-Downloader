@@ -68,6 +68,11 @@ class ScreenshotTest {
         tap("Customize")
         tap("Background")
         compose.onNodeWithText("Choose photo or video").performScrollTo().assertExists()
+        listOf("Blue Flame.mp4","Electric Jellyfish.mp4","Pearl Jellyfish.mp4","Prism Flow.mp4").forEach{
+            compose.onAllNodesWithText(it,substring=true).onFirst().performScrollTo().assertExists()
+        }
+        compose.onAllNodesWithText("Electric Jellyfish.mp4",substring=true).onFirst().performClick()
+        SystemClock.sleep(1700)
         shot("00-background")
         compose.onNodeWithContentDescription("Back").performClick()
         tap("Customize")

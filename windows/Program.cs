@@ -8,7 +8,8 @@ namespace Velox;
 static class Program {
     [STAThread] static void Main(string[] args) {
         if(args.Contains("--self-test")){
-            if(!Browser.Address("hello world").EndsWith("hello%20world") ||
+            if(!Browser.NewVersion("v0.33.0",new Version(0,32,0)) || Browser.NewVersion("v0.32.0",new Version(0,32,0,0)) || Browser.NewVersion("v0.34.0-beta",new Version(0,33,0)) ||
+                !Browser.Address("hello world").EndsWith("hello%20world") ||
                 Browser.Address("javascript:alert(1)").StartsWith("javascript:") ||
                 !Browser.Feed.Contains("getBoundingClientRect")) Environment.Exit(1);
             return;
@@ -44,7 +45,7 @@ sealed partial class Browser:Form {
         input.GotFocus+=(_,_)=>input.SelectAll();
         tabs.SelectedIndexChanged+=(_,_)=>{input.Text=Current?.Source?.AbsoluteUri==Home?"":Current?.Source?.AbsoluteUri??"";loading.Value=0;};
         Controls.Add(tabs);Controls.Add(loading);Controls.Add(bar);
-        Shown+=(_,_)=>Open();
+        Shown+=(_,_)=>{Open();CheckUpdates(false);};
     }
     internal static bool Web(string? s)=>Uri.TryCreate(s,UriKind.Absolute,out var u)&&
         (u.Scheme=="http"||u.Scheme=="https")&&u.UserInfo.Length==0;

@@ -11,8 +11,8 @@ android {
         minSdk = 29
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 37
-        versionName = "0.32.0"
+        versionCode = 38
+        versionName = "0.33.0"
     }
     buildTypes {
         release {
@@ -28,6 +28,7 @@ android {
     }
     // Standalone test APKs only. Play selects native code from the full bundle.
     if (providers.gradleProperty("deviceApks").isPresent) {
+        sourceSets.getByName("release").manifest.srcFile("src/debug/AndroidManifest.xml")
         splits.abi {
             isEnable = true
             reset()

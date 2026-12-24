@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 private val movies=setOf("mp4","webm","m4v","mov","mkv")
 private val pictures=setOf("jpg","jpeg","png","webp","avif","heic","bmp")
 internal fun isMovie(name:String)=extension(name) in movies
-private fun asset(name:String)="file:///android_asset/"+Uri.encode(name)
+internal fun asset(name:String)="file:///android_asset/"+Uri.encode(name)
 private fun extension(name:String)=name.substringAfterLast('.',"").lowercase()
 
 @Composable internal fun MediaChoices(settings:AppSettings){
@@ -115,7 +115,7 @@ internal fun DrawScope.wallFrame(frame:ImageBitmap,dark:Boolean){
     wallShade(dark)
 }
 internal fun DrawScope.wallShade(dark:Boolean){
-    drawRect(if(dark)Color(0x64041120) else Color(0x85f5f8ff))
+    drawRect(if(dark)Color(0x42041120) else Color(0x62f5f8ff))
 }
 
 @Composable internal fun wallpaperFrame(name:String,play:Boolean,enabled:Boolean):State<ImageBitmap?>{
@@ -170,12 +170,12 @@ internal fun DrawScope.wallShade(dark:Boolean){
         }
         LaunchedEffect(texture){
             while(isActive){
-                delay(100)
-                if(texture.tag!=true||viewport.height<=0)continue
+                delay(50)
+                if(texture.tag!=true||viewport.height<=0||viewport.width<=0)continue
                 val aspect=viewport.width.toFloat()/viewport.height
-                val w=(480*minOf(1f,aspect)).roundToInt()
+                val w=(640*minOf(1f,aspect)).roundToInt()
                 val h=(w/aspect).roundToInt()
-                if(texture.isAvailable)texture.getBitmap(w,h)?.let{frame.value=it.asImageBitmap()}
+                if(texture.isAvailable&&w>0&&h>0)texture.getBitmap(w,h)?.let{frame.value=it.asImageBitmap()}
             }
         }
     }

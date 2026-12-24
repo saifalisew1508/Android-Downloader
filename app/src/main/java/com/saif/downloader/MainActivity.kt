@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity() {
                 secondaryContainer=Color(0xFFE9E2F8),onSecondaryContainer=Color(0xFF17142C),
                 outline=Color(0xFF738194),outlineVariant=Color(0xFFC8D0D8),
                 surfaceContainer=Color(0xFFF5F3FB),surfaceContainerHigh=Color(0xFFF8F7FC))) {
+                Updates {
                 GlassScene(dark,settings,page!="Browser" || (geckoEnabled && gecko.value.current.surface==TabSurface.HOME)) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                         if(page=="Downloads"||page=="Files")Row(Modifier.fillMaxWidth().height(60.dp),verticalAlignment=Alignment.CenterVertically){
@@ -211,6 +212,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
                 }
             }
             BackHandler(page=="Downloads"||page=="Files") { page="Browser" }

@@ -33,7 +33,7 @@ internal class Optics(settings:AppSettings){
     var edge by mutableFloatStateOf(settings.choice("glassEdge","5").toFloatOrNull()?.coerceIn(0f,35f)?:5f)
     var shine by mutableFloatStateOf(settings.choice("glassShine","82").toFloatOrNull()?.coerceIn(0f,100f)?:82f)
     var depth by mutableFloatStateOf(settings.choice("glassDepth","78").toFloatOrNull()?.coerceIn(0f,100f)?:78f)
-    var blur by mutableFloatStateOf(settings.choice("glassBlur","2").toFloatOrNull()?.coerceIn(0f,24f)?:2f)
+    var blur by mutableFloatStateOf(settings.choice("glassBlur","0").toFloatOrNull()?.coerceIn(0f,24f)?:0f)
     var refraction by mutableFloatStateOf(settings.choice("glassBend","85").toFloatOrNull()?.coerceIn(0f,100f)?:85f)
 }
 internal val LocalOptics=staticCompositionLocalOf<Optics>{error("Missing optics")}

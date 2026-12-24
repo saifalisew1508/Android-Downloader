@@ -374,6 +374,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                     "Open links in apps"->toggle("Allow external links in legacy WebView","external_apps"){settings.externalApps=it}
                     "Data collection"->Text("History, bookmarks and preferences are stored locally. Searches go to the selected provider. Extensions and filter updates contact their publishers. Downloads use Android networking.",Modifier.padding(18.dp))
                     "About Velox"->{
+                        Option("Check for updates","Check the latest Velox release",LocalUpdateCheck.current)
                         Text("Velox "+context.packageManager.getPackageInfo(context.packageName,0).versionName,Modifier.padding(18.dp),style=MaterialTheme.typography.titleLarge)
                         Option("FFmpegKit 6.1.1","LGPL v3 · Source and build information"){browser.newTab("https://github.com/moizhassankh/ffmpeg-kit-android-16KB");exit()}
                         Option("LGPL v3","View license"){browser.newTab("https://www.gnu.org/licenses/lgpl-3.0.html");exit()}
