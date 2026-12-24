@@ -77,9 +77,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
         browser.navigate(value,engine)
         engine=settings.defaultEngine(tab.privateMode)
     }
-    val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
-        result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let{go(it)}
-    }
+    val voice=rememberVoiceInput{go(it)}
     val backdrop=when{
         tab.privateMode->Color(0xff39215f)
         home->Color.Transparent
@@ -194,10 +192,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
                         Icon(Icons.Default.Refresh,"Refresh page",Modifier.size(20.dp))
                     }
                     else if(address.isNotBlank()&&address!=tab.url)TextButton(onClick={go(address)},contentPadding=PaddingValues(0.dp),modifier=Modifier.width(48.dp)){Text("Go")}
-                    else if((home||editing)&&settings.flag("voice",true))IconButton(onClick={
-                        runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))}
-                            .onFailure{android.widget.Toast.makeText(context,"Voice search unavailable",0).show()}
-                    }){
+                    else if((home||editing)&&settings.flag("voice",true))IconButton(onClick=voice){
                         Canvas(Modifier.size(22.dp).semantics{contentDescription="Voice search"}){
                             val w=size.width
                             val stroke=androidx.compose.ui.graphics.drawscope.Stroke(w*.085f)

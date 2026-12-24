@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 android {
+    sourceSets.getByName("main").assets.srcDir("../backgrounds/android")
     namespace = "com.saif.downloader"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
@@ -10,8 +11,8 @@ android {
         minSdk = 29
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 36
-        versionName = "0.31.0"
+        versionCode = 37
+        versionName = "0.32.0"
     }
     buildTypes {
         release {

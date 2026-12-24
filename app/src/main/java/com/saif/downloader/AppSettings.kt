@@ -173,6 +173,11 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                         }
                     }
                 }
+                var showWall by remember{mutableStateOf(false)}
+                OutlinedButton(onClick={showWall=!showWall},modifier=Modifier.fillMaxWidth()){
+                    Text(if(showWall)"Hide backgrounds" else "Background")
+                }
+                if(showWall)WallpaperPicker(settings)
                 val glass=LocalGlassChoice.current
                 PreferenceRow("Liquid Glass","Spring motion, touch highlights and glass edges. Paused in Battery Saver.",glass.value,{
                     glass.value=it;settings.setFlag("liquid",it)

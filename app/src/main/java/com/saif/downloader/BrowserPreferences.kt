@@ -355,6 +355,10 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                         Text("Reload open pages to apply changes. Extensions can also block content.",Modifier.padding(16.dp))
                     }
                     "Site settings"->{
+                        Text("Ask before access on secure sites. Turn off to block new requests. Reload to end an active session.",Modifier.padding(16.dp))
+                        listOf("Camera","Microphone","Location").forEach{toggle(it,"ask"+it,true)}
+                        Option("Android permissions","Review or revoke device access"){launch(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)}
+                        Option("Reset site permissions","Forget saved site decisions"){browser.runtime.storageController.clearData(org.mozilla.geckoview.StorageController.ClearFlags.SITE_SETTINGS)}
                         toggle("Allow cookies","cookies",true){settings.cookies=it;browser.applyCookies()}
                         Option("Clear site storage","Removes cookies and site data, history and open tabs"){confirm=true}
                     }

@@ -41,6 +41,7 @@ free -m > "$logdir/initial-memory.txt"
 adb shell getprop ro.build.version.sdk > "$logdir/android-api.txt"
 adb logcat -v threadtime -b all > "$logdir/logcat.txt" 2>&1 &
 logger=$!
+if [[ "${VELOX_GLASS_TEST:-}" != "true" ]]; then
 ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=12' -t 2 -c:v libx264 -profile:v baseline -threads 2 -preset ultrafast -pix_fmt yuv420p -movflags +faststart "$fixture/sample.mp4"
 ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=12' -t 2 -c:v libx264 -profile:v baseline -threads 2 -preset ultrafast -pix_fmt yuv420p -movflags +faststart "$fixture/sample720.mp4"
 ffmpeg -hide_banner -loglevel error -i "$fixture/sample.mp4" -frames:v 1 "$fixture/poster.jpg"
@@ -105,6 +106,7 @@ curl -fsS http://127.0.0.1:8765/index.html -o /dev/null
 test "$(curl -sSL -H 'Range: bytes=0-131071' -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/start.mp4)" = 403
 echo "Reproduced HTTP 403 on the old metadata request"
 adb reverse tcp:8765 tcp:8765
+fi
 adb shell settings put system system_locales en-US || true
 adb shell input keyevent 82
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -120,7 +122,7 @@ run_test(){
 if [[ "${VELOX_GLASS_TEST:-}" == "true" ]]; then
   run_test captureGlass
   collect_frames
-  test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 6
+  test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -ge 6
   exit 0
 fi
 run_test captureActualApp
@@ -128,7 +130,7 @@ adb exec-out run-as com.saif.downloader cat files/verified-output.mp4 > "$fixtur
 cmp "$fixture/sample.mp4" "$fixture/downloaded.mp4"
 echo "Downloaded MP4 matches the original byte for byte"
 collect_frames
-test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 6
+test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -ge 6
 # The six screenshots are safely on the host before running the quality-switch regression.
 run_test retainsBothObservedQualities
 

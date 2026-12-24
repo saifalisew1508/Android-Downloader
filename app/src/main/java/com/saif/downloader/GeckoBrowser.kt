@@ -320,6 +320,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         val session=GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(privateMode).build())
         session.settings.setUseTrackingProtection(settings.choice("protection","Standard")!="Off")
         val tab=GeckoTab(session,url,privateMode)
+        (context as? MainActivity)?.let{ session.permissionDelegate=GeckoAccess(it.siteAccess,tab){!closed && tabs.getOrNull(selected)===tab} }
         tab.openerKey=opener
         tab.surface=TabSurface.initial(url,fromWindow)
         tab.deferredLoad=initializing && tabs.isNotEmpty() && url.isNotBlank()

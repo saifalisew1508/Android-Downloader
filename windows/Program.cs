@@ -18,7 +18,7 @@ static class Program {
     }
 }
 
-sealed class Browser:Form {
+sealed partial class Browser:Form {
     public static readonly string Feed=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("feed.js")!).ReadToEnd();
     readonly TabControl tabs=new(){Dock=DockStyle.Fill};
     readonly TextBox input=new(){Dock=DockStyle.Fill,PlaceholderText="Search or enter address",Font=new Font("Segoe UI",12)};
@@ -28,7 +28,7 @@ sealed class Browser:Form {
     public Browser(){
         Text="Velox";Width=1200;Height=820;MinimumSize=new Size(880,480);
         BackColor=Color.FromArgb(27,28,44);Font=new Font("Segoe UI",10);
-        var bar=new TableLayoutPanel{Dock=DockStyle.Top,Height=52,ColumnCount=9,RowCount=1,Padding=new Padding(6)};
+        var bar=new TableLayoutPanel{Dock=DockStyle.Top,Height=52,ColumnCount=10,RowCount=1,Padding=new Padding(6)};
         void Add(string name,Action click,int width=48){
             bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,width));
             var button=new Button{Text=name,Dock=DockStyle.Fill,FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=Color.FromArgb(58,57,86)};
@@ -39,9 +39,10 @@ sealed class Browser:Form {
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));bar.Controls.Add(input);
         Add("Go",Go);Add("+",()=>Open());Add("×",CloseTab);
         Add("↓ Media",Media,102);Add("Downloads",()=>Current?.CoreWebView2?.OpenDefaultDownloadDialog(),120);
+        Add("Customize",Customize,116);
         input.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Go();}};
         input.GotFocus+=(_,_)=>input.SelectAll();
-        tabs.SelectedIndexChanged+=(_,_)=>{input.Text=Current?.Source?.AbsoluteUri??"";loading.Value=0;};
+        tabs.SelectedIndexChanged+=(_,_)=>{input.Text=Current?.Source?.AbsoluteUri==Home?"":Current?.Source?.AbsoluteUri??"";loading.Value=0;};
         Controls.Add(tabs);Controls.Add(loading);Controls.Add(bar);
         Shown+=(_,_)=>Open();
     }
@@ -67,7 +68,7 @@ sealed class Browser:Form {
         }
         return base.ProcessCmdKey(ref msg,key);
     }
-    async void Open(string url="https://www.google.com/"){
+    async void Open(string? url=null){
         var page=new TabPage("New tab");
         var web=new WebView2{Dock=DockStyle.Fill,CreationProperties=new CoreWebView2CreationProperties{UserDataFolder=profile}};
         page.Controls.Add(web);tabs.TabPages.Add(page);tabs.SelectedTab=page;
@@ -75,13 +76,16 @@ sealed class Browser:Form {
             await web.EnsureCoreWebView2Async();
             if(web.IsDisposed)return;
             var core=web.CoreWebView2;
+            Directory.CreateDirectory(HomeDir);
+            core.SetVirtualHostNameToFolderMapping(Host,HomeDir,CoreWebView2HostResourceAccessKind.Deny);
+            core.PermissionRequested+=(_,e)=>SitePermission(web,e);
             core.NewWindowRequested+=(_,e)=>{e.Handled=true;if(e.IsUserInitiated&&Web(e.Uri))Open(e.Uri);};
             core.DocumentTitleChanged+=(_,_)=>{var title=core.DocumentTitle;page.Text=title.Length>25?title[..24]+"…":title;};
-            core.SourceChanged+=(_,_)=>{if(web==Current)input.Text=core.Source;};
+            core.SourceChanged+=(_,_)=>{if(web==Current)input.Text=core.Source==Home?"":core.Source;};
             core.NavigationStarting+=(_,_)=>{if(web==Current)loading.Value=20;};
             core.ContentLoading+=(_,_)=>{if(web==Current)loading.Value=65;};
             core.NavigationCompleted+=(_,_)=>{if(web==Current)loading.Value=0;};
-            core.Navigate(url);
+            core.Navigate(url??StartUrl);
         }catch(Exception ex){if(!web.IsDisposed)MessageBox.Show(this,"Check Microsoft Edge WebView2 Runtime.\n"+ex.Message,"Velox");}
     }
     async void Media(){

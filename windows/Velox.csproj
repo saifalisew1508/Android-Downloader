@@ -8,6 +8,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="../backgrounds/windows/*" Exclude="../backgrounds/windows/.*" Link="backgrounds/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40"/>
     <EmbeddedResource Include="../app/src/main/assets/media-bridge/feed.js" LogicalName="feed.js"/>
   </ItemGroup>

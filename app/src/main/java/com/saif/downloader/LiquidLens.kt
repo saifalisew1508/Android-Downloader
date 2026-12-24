@@ -35,9 +35,13 @@ internal const val LIQUID_LENS = """
         // A convex shoulder bends rays most strongly at grazing angles. A small
         // counter-bend catches the detail just outside the silhouette.
         float slope = (1.0-t)*(1.0-t);
-        float bulge = slope / (1.0+2.4*t);
+        float curve = sqrt(max(0.0,t*(2.0-t)));
+        float bulge = slope / (1.0+1.4*t+0.52*curve);
         float travel = strength*depth*band * (1.85*bulge - 3.6*t*slope);
         float2 uv = p - steer*travel;
+        // Slight optical magnification inside the shoulder. Preserve the clear center.
+        uv -= radial * strength * depth * band * 0.19 * sin(t*3.14159265);
+        uv = clamp(uv,float2(0.5),bounds+2.0*pad-0.5);
         half4 sampleColor = source.eval(uv);
         if (separation > 0.0 && abs(travel) > 0.5) {
             float2 split = steer * clamp(travel*0.075,-1.8,1.8) * separation;
@@ -54,8 +58,14 @@ internal const val LIQUID_LENS = """
         float focus = exp(-65.0*(t-0.23)*(t-0.23)) * slope;
         float shadow = 0.13*(1.0-glow)*slope + 0.08*focus;
         float flash = (0.10+0.83*glow)*core + (0.31*slope+0.11*focus)*glow;
+        // Narrow specular glints plus a second caustic on the inside of the bevel.
+        // Bright scenes need dark contrast just inside the reflection.
+        float spark = pow(abs(clamp(facing,-1.0,1.0)),22.0);
+        float bandLight = exp(-128.0*(t-0.34)*(t-0.34))*slope;
+        flash += spark*(0.27*slope+0.24*focus) + 0.21*bandLight*(0.24+glow);
         float lum = dot(rgb,float3(0.2126,0.7152,0.0722));
         rgb += (rgb-lum)*0.15*slope*strength*depth;
+        shadow += (0.06+0.24*lum)*focus + 0.16*lum*slope*(1.0-spark);
         rgb *= 1.0-shadow*shine;
         rgb = mix(rgb,float3(0.91,0.97,1.0),clamp(flash*shine+0.14*core*(1.0-shine),0.0,1.0));
         return half4(half3(clamp(rgb,0.0,1.0)),sampleColor.a);

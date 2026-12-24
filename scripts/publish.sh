@@ -11,6 +11,7 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
     cp "packages/android-downloader-$abi/app-debug.apk" "$out/Velox-$version-android-$abi-test.apk"
 done
 cp "packages/velox-windows/Velox-$version-windows-x64.zip" "$out/"
+cp "packages/velox-windows/Velox-$version-windows-x64-setup.exe" "$out/"
 aab=packages/play-release-unsigned/app-release.aab
 if [[ -n "${VELOX_KEYSTORE_B64:-}" ]]; then
     bash scripts/sign-play.sh "$aab" "$out/Velox-$version-play-signed.aab"

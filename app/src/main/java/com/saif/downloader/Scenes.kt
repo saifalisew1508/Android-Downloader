@@ -19,7 +19,7 @@ import kotlin.math.*
 
 internal val scenes=listOf("Eclipse","Amber","Lagoon","Summit","Dusk","Bloom","Tide","Blush","Sky","Lilac","Plain")
 internal class SceneState(settings:AppSettings){
-    var name by mutableStateOf(settings.choice("wallpaper","Eclipse"))
+    var name by mutableStateOf(settings.choice("wallpaper","Tide"))
     var live by mutableStateOf(settings.flag("liveWall",true))
     var phase by mutableFloatStateOf(0f)
     var origin by mutableStateOf(Offset.Zero)
@@ -39,14 +39,23 @@ internal val LocalPlane=compositionLocalOf<androidx.compose.ui.graphics.layer.Gr
         }
     }
     CompositionLocalProvider(LocalScene provides state,LocalPlane provides if(active&&name!="Plain")layer else null){
+        Box(Modifier.fillMaxSize()){
+        val play=state.live&&!saving&&android.animation.ValueAnimator.areAnimatorsEnabled()
+        val picture=wallpaperFrame(name,play,active)
         Box(Modifier.fillMaxSize().onGloballyPositioned{state.origin=it.positionOnScreen()}.drawWithContent{
             if(active&&name!="Plain"){
                 val t=state.phase
-                layer.record{paintScene(name,t,dark)}
-                drawLayer(layer)
+                val bitmap=picture.value
+                layer.record{
+                    if(bitmap==null)paintScene(if(name in scenes)name else "Tide",t,dark)
+                    else wallFrame(bitmap,dark)
+                }
+                if(bitmap!=null&&play&&isMovie(name))wallShade(dark)
+                else drawLayer(layer)
             }
             drawContent()
         },content=content)
+        }
     }
 }
 
@@ -117,6 +126,7 @@ private fun DrawScope.paintScene(name:String,t:Float,dark:Boolean){
         Text("Live wallpapers",Modifier.weight(1f))
         Switch(state.live,{state.live=it;settings.setFlag("liveWall",it)})
     }
+    MediaChoices(settings)
     scenes.chunked(3).forEach{names->
         Row(Modifier.fillMaxWidth().padding(6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             names.forEach{name->

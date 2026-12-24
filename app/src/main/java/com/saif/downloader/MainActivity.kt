@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    internal val siteAccess=SiteAccess(this)
     private val browserRequest=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()){
         val roles=getSystemService(android.app.role.RoleManager::class.java)
         if(roles.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))Toast.makeText(this,"Velox is your default browser",0).show()
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
             val settings = remember { AppSettings(this) }
             var theme by remember { mutableStateOf(settings.theme) }
             var page by rememberSaveable { mutableStateOf("Browser") }
+            androidx.compose.runtime.SideEffect{siteAccess.browsing=page=="Browser"}
             var pendingDownload by rememberSaveable { mutableStateOf("") }
             val browser = remember { BrowserSession(this, settings) }
             var geckoEnabled by remember { mutableStateOf(settings.geckoEnabled) }

@@ -120,6 +120,7 @@ class BrowserSession(private val context:Context,private val settings:AppSetting
         WebView(context).apply {
             this.settings.javaScriptEnabled=true
             this.settings.domStorageEnabled=true
+            (context as? MainActivity)?.let{webChromeClient=WebAccess(it.siteAccess,this){pageToken()}}
             this.settings.allowFileAccess=false
             this.settings.allowContentAccess=false
             this.settings.mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
