@@ -97,7 +97,7 @@ class ScreenshotTest {
             val engine=GeckoHost.get(compose.activity).settings
             check(engine.getTrustedRecusiveResolverMode()==org.mozilla.geckoview.GeckoRuntimeSettings.TRR_MODE_ONLY)
             check(engine.getTrustedRecursiveResolverUri()==secureResolvers.getValue("Cloudflare (1.1.1.1)"))
-            check(engine.getFingerprintingProtection())
+            check(engine.getFingerprintingProtection()==true)
         }
         tap("Ad blocker")
         compose.onNodeWithText("Block website ads").assertExists()
