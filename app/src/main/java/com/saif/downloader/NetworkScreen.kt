@@ -61,6 +61,11 @@ internal fun NetworkScreen(browser: GeckoBrowser, settings: AppSettings, close: 
             Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(network.summary, style = MaterialTheme.typography.titleMedium)
+                network.details?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                if (network.route == Route.PORTAL) {
+                    Text("Sign in to this network before testing VPN or DNS.")
+                    OutlinedButton(onClick = { launch(Settings.ACTION_WIFI_SETTINGS) }) { Text("Wi-Fi settings") }
+                }
                 NetworkCard("VPN") {
                     if (Build.VERSION.SDK_INT >= 30 && supportsVpn(context)) {
                         VpnControls(settings, network)

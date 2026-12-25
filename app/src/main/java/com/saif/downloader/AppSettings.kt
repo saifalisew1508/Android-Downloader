@@ -115,6 +115,10 @@ class AppSettings(context: Context) {
     var cookies: Boolean
         get()=prefs.getBoolean("cookies",true)
         set(value){prefs.edit().putBoolean("cookies",value).apply();CookieManager.getInstance().setAcceptCookie(value)}
+    private val allowedIndex=SiteRuleIndex()
+    private val blockedIndex=SiteRuleIndex()
+    internal fun allowedSites()=allowedIndex.read(prefs.getString("ad_exceptions","").orEmpty())
+    internal fun blockedSites()=blockedIndex.read(prefs.getString("ad_custom","").orEmpty())
     fun values(key:String): List<String> = prefs.getString(key,"").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
     internal fun firstLinks(key:String,limit:Int)=prefs.getString(key,"").orEmpty()
         .lineSequence().filter{it.isNotBlank()}.take(limit).toList()

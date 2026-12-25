@@ -26,7 +26,36 @@ internal fun MenuShortcuts(
     val dns = settings.dnsLevel()
     val dark = MaterialTheme.colorScheme.background.luminance() < .45f
     val blocking = settings.adBlock
-    val excepted = remember(site) { site.isNotEmpty() && settings.values("ad_exceptions").any { AdBlock.match(site, it) } }
+    var allowed by remember(site) { mutableStateOf(settings.values("ad_exceptions")) }
+    val match = remember(allowed, site) { settings.allowedSites().matchingDomain(site) }
+    val excepted = match != null
+    var manage by remember(site) { mutableStateOf(false) }
+    if (manage) {
+        val inherited = match != null && match != site
+        AlertDialog(
+            onDismissRequest = { manage = false },
+            title = { Text("Ad Blocker") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(site, style = MaterialTheme.typography.titleMedium)
+                    Text(when {
+                        inherited -> "Ads are allowed by the rule for $match. Manage that rule in Filters."
+                        !excepted && allowed.size >= 100 -> "Remove an allowed site in Filters first."
+                        else -> "This change applies to this host and its subdomains. Reload the page to apply it."
+                    })
+                    if (!inherited && (excepted || allowed.size < 100)) {
+                        OutlinedButton(onClick = {
+                            allowed = if (excepted) allowed - site else allowed + site
+                            settings.save("ad_exceptions", allowed)
+                            manage = false
+                        }) { Text(if (excepted) "Remove exception" else "Allow ads here") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { manage = false; navigate("Ad blocking") }) { Text("Filters") } },
+            dismissButton = { TextButton(onClick = { manage = false }) { Text("Close") } }
+        )
+    }
     val scale = LocalDensity.current.fontScale
     @Composable fun RowScope.shortcut(index: Int) {
         when (index) {
@@ -36,7 +65,9 @@ internal fun MenuShortcuts(
                 when { expanded -> "Close"; addonCount == 0 -> "Off"; else -> "$addonCount on" },
                 addonCount > 0, click = extensions)
             2 -> Capsule(R.drawable.ic_menu_blocker, "Ad Blocker", when { !blocking -> "Off"; excepted -> "Allowed"; else -> "On" },
-                blocking && !excepted, "Manage filters", { navigate("Ad blocking") }) { settings.adBlock = !blocking }
+                blocking && !excepted, "Manage filters", {
+                    if (blocking && site.isNotBlank()) manage = true else navigate("Ad blocking")
+                }) { settings.adBlock = !blocking }
             3 -> Capsule(R.drawable.ic_menu_night, "Night mode", if (dark) "On" else "Off",
                 dark, "Follow system theme", { settings.theme = "System" }) {
                 settings.theme = if (dark) "Light" else "Dark"

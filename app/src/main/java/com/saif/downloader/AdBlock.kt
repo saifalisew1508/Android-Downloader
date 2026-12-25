@@ -51,14 +51,19 @@ object AdBlock {
         "adnxs.com","taboola.com","outbrain.com","criteo.com","criteo.net","adsrvr.org","rubiconproject.com",
         "pubmatic.com","openx.net","adform.net","scorecardresearch.com","zedo.com","popads.net","popcash.net",
         "exoclick.com","trafficjunky.net","adsterra.com","propellerads.com","sacdnssedge.com")
-    private val cache=ConcurrentHashMap<FilterProfile,Map<String,List<DomainRule>>>()
-    private val cosmetics=ConcurrentHashMap<FilterProfile,List<CosmeticRule>>()
+    // Publish one immutable generation so a refresh cannot mix old CSS with new rules.
+    private data class FilterSet(
+        val domains:Map<String,List<DomainRule>>,
+        val cosmetic:List<CosmeticRule>,
+        val count:Int
+    )
+    private val cache=ConcurrentHashMap<FilterProfile,FilterSet>()
     private val revisions=java.util.concurrent.atomic.AtomicLong(0)
     fun revision()=revisions.get()
     private fun compileCosmetic(text:String)=text.lineSequence().mapNotNull(::parseCosmeticRule).distinct().take(30000).toList()
     fun cosmeticCss(host:String,settings:AppSettings):String{
-        if(!settings.adBlock||!settings.cosmeticAds||host.isBlank()||settings.values("ad_exceptions").any{match(host,it)})return ""
-        val applicable=FilterProfile.entries.filter{settings.filterEnabled(it)}.flatMap{cosmetics[it].orEmpty()}.filter{it.applies(host)}
+        if(!settings.adBlock||!settings.cosmeticAds||host.isBlank()||settings.allowedSites().matches(host))return ""
+        val applicable=FilterProfile.entries.filter{settings.filterEnabled(it)}.flatMap{cache[it]?.cosmetic.orEmpty()}.filter{it.applies(host)}
         val exceptions=applicable.filter{it.exception}.map{it.selector}.toSet()
         val basic=listOf("ins.adsbygoogle","[data-ad-slot]","[data-ad-client]","iframe[src*='doubleclick.net']")
         return (applicable.filterNot{it.exception}.sortedByDescending{it.domains.isNotEmpty()}.map{it.selector}+basic)
@@ -67,14 +72,25 @@ object AdBlock {
     private const val MAX_BYTES=8*1024*1024
     private fun file(context:Context,profile:FilterProfile)=AtomicFile(java.io.File(context.filesDir,"filter-${profile.name}.txt"))
     private fun compile(text:String)=text.lineSequence().mapNotNull(::parseDomainRule).distinct().take(150000).groupBy{it.domain}
-    fun ruleCount(profile:FilterProfile)=cache[profile]?.values?.sumOf{it.size}?:0
-    fun load(context:Context,profile:FilterProfile):Int {
-        if(cache.containsKey(profile))return ruleCount(profile)
-        val content=runCatching{file(context,profile).readFully().takeIf{it.size<=MAX_BYTES}?.toString(Charsets.UTF_8)}.getOrNull()?:return 0
-        val compiled=compile(content)
-        cache.putIfAbsent(profile,compiled)
-        cosmetics.putIfAbsent(profile,compileCosmetic(content));revisions.incrementAndGet()
-        return ruleCount(profile)
+    private fun filters(content:String):FilterSet {
+        val domains=compile(content)
+        return FilterSet(domains,compileCosmetic(content),domains.values.sumOf{it.size})
+    }
+    fun ruleCount(profile:FilterProfile)=cache[profile]?.count?:0
+    fun load(context:Context,profile:FilterProfile):Int = synchronized(profile) {
+        cache[profile]?.let { return@synchronized it.count }
+        val source=file(context,profile)
+        val content=runCatching {
+            source.openRead().use { input ->
+                if(input.channel.size() !in 1L..MAX_BYTES.toLong()) return@synchronized 0
+                input.readBytes().toString(Charsets.UTF_8)
+            }
+        }.getOrNull() ?: return@synchronized 0
+        val next=filters(content)
+        if(next.count<100)return@synchronized 0
+        cache[profile]=next
+        revisions.incrementAndGet()
+        next.count
     }
     fun refresh(context:Context,profile:FilterProfile):Int = synchronized(profile) {
         val conn=URL(profile.source).openConnection() as HttpURLConnection
@@ -93,20 +109,20 @@ object AdBlock {
             }
         }finally{conn.disconnect()}
         val content=out.toString("UTF-8")
-        val compiled=compile(content)
-        val count=compiled.values.sumOf{it.size}
+        val compiled=filters(content)
+        val count=compiled.count
         check(count>=100){"Filter list is empty or invalid"}
         val atomic=file(context,profile)
         val stream=atomic.startWrite()
         try{stream.write(out.toByteArray());atomic.finishWrite(stream)}catch(e:Exception){atomic.failWrite(stream);throw e}
         cache[profile]=compiled
-        cosmetics[profile]=compileCosmetic(content);revisions.incrementAndGet()
+        revisions.incrementAndGet()
         count
     }
     fun host(url:String):String=runCatching{Uri.parse(url).host.orEmpty().lowercase().trimEnd('.')}.getOrDefault("")
     fun match(host:String,rule:String):Boolean=host==rule||host.endsWith("."+rule)
     fun blocked(requestUrl:String,topHost:String,settings:AppSettings):Boolean {
-        if(!settings.adBlock||topHost.isBlank()||settings.values("ad_exceptions").any{match(topHost,it)})return false
+        if(!settings.adBlock||topHost.isBlank()||settings.allowedSites().matches(topHost))return false
         val uri=Uri.parse(requestUrl)
         val host=uri.host.orEmpty().lowercase().trimEnd('.')
         if(host.isBlank())return false
@@ -116,7 +132,7 @@ object AdBlock {
         var denied=false
         for(profile in FilterProfile.entries){
             if(!settings.filterEnabled(profile))continue
-            val rules=cache[profile]?:continue
+            val rules=cache[profile]?.domains?:continue
             for(suffix in suffixes)for(rule in rules[suffix].orEmpty()){
                 // Avoid blocking the site's own entire host; explicit path rules may still apply.
                 if(!external&&rule.path.isEmpty()&&!rule.exception)continue
@@ -124,7 +140,7 @@ object AdBlock {
             }
         }
         return denied || (external && (suffixes.any { it in builtIn } ||
-            settings.values("ad_custom").any { match(host,it) }))
+            settings.blockedSites().matches(host)))
     }
     fun response()=WebResourceResponse("text/plain","UTF-8",ByteArrayInputStream(ByteArray(0)))
 }

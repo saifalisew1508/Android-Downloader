@@ -26,7 +26,14 @@ private fun ConnectivityManager.snapshot(): NetworkStatus {
         !links.isPrivateDnsActive -> "Inactive"
         else -> links.privateDnsServerName ?: "Automatic"
     }
-    return NetworkStatus(route, caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN), dns)
+    val transport = when {
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile data"
+        else -> null
+    }
+    return NetworkStatus(route, caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN), dns,
+        transport, !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
 }
 
 // Signal changes only. Read one coherent snapshot off the callback and UI threads,
