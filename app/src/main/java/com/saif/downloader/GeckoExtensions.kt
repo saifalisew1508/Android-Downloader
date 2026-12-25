@@ -258,11 +258,14 @@ fun GeckoExtensions(browser:GeckoBrowser,initial:String="",onClose:()->Unit){
 
 @Composable
 fun GeckoDnsDialog(browser:GeckoBrowser,settings:AppSettings,onClose:()->Unit){
-    val providers=linkedMapOf("System DNS" to "","Cloudflare" to "https://cloudflare-dns.com/dns-query","Google" to "https://dns.google/dns-query","AdGuard" to "https://dns.adguard-dns.com/dns-query","Quad9" to "https://dns.quad9.net/dns-query")
+    val providers=secureResolvers
     var level by remember{mutableStateOf(settings.dnsLevel())}
-    var endpoint by remember{mutableStateOf(settings.geckoDns.ifBlank{providers.getValue("Cloudflare")})}
+    var endpoint by remember{mutableStateOf(settings.geckoDns.ifBlank{providers.values.first()})}
     var other by remember{mutableStateOf(endpoint !in providers.values)}
     var error by remember{mutableStateOf("")}
+    var testing by remember{mutableStateOf(false)}
+    var tested by remember{mutableStateOf("")}
+    val scope=rememberCoroutineScope()
     var exceptions by remember{mutableStateOf(settings.values("dnsExceptions"))}
     var domain by remember{mutableStateOf("")}
     androidx.activity.compose.BackHandler(onBack=onClose)
@@ -270,39 +273,63 @@ fun GeckoDnsDialog(browser:GeckoBrowser,settings:AppSettings,onClose:()->Unit){
         Column(Modifier.fillMaxSize()){
             Row(verticalAlignment=Alignment.CenterVertically){
                 IconButton(onClick=onClose){Icon(Icons.Default.ArrowBack,"Back")}
-                Text("DNS over HTTPS",Modifier.weight(1f),fontSize=21.sp)
+                Text("Secure DNS",Modifier.weight(1f),fontSize=21.sp)
+                TextButton(onClick=onClose){Text("Cancel")}
                 TextButton(onClick={runCatching{
                     require(domain.isBlank()){"Add or clear the domain first"}
-                    browser.applyDns(endpoint,level,exceptions);onClose()
+                    browser.applyDns(endpoint,level,exceptions)
+                    onClose()
                 }.onFailure{error=it.message?:"Invalid resolver"}}){Text("Apply")}
             }
             if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
             Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)){
-                Text("Applies to Velox web pages. Downloads use Android networking.",Modifier.padding(10.dp))
-                listOf("Default" to "Gecko checks your network and region to decide when to use secure DNS.",
-                    "Increased" to "Try the selected provider first. Fall back to system DNS if needed.",
-                    "Max" to "Use only the chosen provider. Pages may fail when it is unavailable.",
-                    "Off" to "Use system DNS.").forEach{(mode,desc)->
-                    Row(Modifier.fillMaxWidth().glassRow().clickable{level=mode}.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
-                        RadioButton(level==mode,null)
-                        Column(Modifier.padding(start=14.dp)){
-                            Text(if(mode=="Off")mode else "$mode Protection")
-                            Text(desc,style=MaterialTheme.typography.bodySmall)
+                Text(if(settings.geckoEnabled)"DNS over HTTPS for GeckoView pages. Downloads and Android WebView use Android DNS." else
+                    "WebView uses Android DNS. Switch to GeckoView in Browser engine to use these settings.",Modifier.padding(10.dp))
+                Row(Modifier.settingsCapsule().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text("Use secure DNS",Modifier.weight(1f))
+                    Switch(level!="Off",{level=if(it)"Default" else "Off"})
+                }
+                if(level!="Off"){
+                    listOf("Default" to "Automatic · Based on network and region. Encryption may be unavailable.",
+                        "Max" to "Selected provider only · Block lookup if unavailable, except listed domains.",
+                        "Increased" to "Selected provider first · Allow fallback to system DNS.").forEach{(mode,desc)->
+                        Row(Modifier.settingsCapsule().clickable{level=mode}.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                            RadioButton(level==mode,null)
+                            Text(desc,Modifier.padding(start=12.dp),style=MaterialTheme.typography.bodyMedium)
                         }
                     }
-                }
+                }else Text("Android handles DNS lookups.",Modifier.padding(12.dp))
                 if(level=="Increased"||level=="Max"){
-                    Text("Provider",Modifier.padding(12.dp))
-                    providers.filterValues{it.isNotEmpty()}.forEach{(title,url)->
-                        Row(Modifier.fillMaxWidth().clickable{other=false;endpoint=url}.padding(13.dp)){
-                            RadioButton(!other&&endpoint==url,null);Text(title,Modifier.padding(start=12.dp))
+                    var expanded by remember{mutableStateOf(false)}
+                    Box{
+                        OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth()){
+                            Text(if(other)"Custom provider" else providers.entries.firstOrNull{it.value==endpoint}?.key?:"Provider")
+                            Icon(Icons.Default.ArrowDropDown,"Choose provider")
+                        }
+                        DropdownMenu(expanded,{expanded=false}){
+                            providers.forEach{(title,url)->
+                                DropdownMenuItem(text={Text(title)},onClick={endpoint=url;other=false;expanded=false;error=""})
+                            }
+                            DropdownMenuItem(text={Text("Custom provider")},onClick={other=true;expanded=false;error=""})
                         }
                     }
-                    Row(Modifier.fillMaxWidth().clickable{if(!other)endpoint="";other=true}.padding(13.dp)){
-                        RadioButton(other,null);Text("Custom provider",Modifier.padding(start=12.dp))
-                    }
-                    if(other)OutlinedTextField(endpoint,{endpoint=it},label={Text("HTTPS resolver URL")},singleLine=true)
+                    if(other)OutlinedTextField(endpoint,{endpoint=it;error=""},label={Text("HTTPS resolver URL")},singleLine=true)
+                    else Text(endpoint,Modifier.padding(12.dp),style=MaterialTheme.typography.bodySmall)
+                    Text("Test sends an example.com lookup directly to this provider. Apply saves the browser settings.",Modifier.padding(10.dp))
+                    TextButton(enabled=!testing,onClick={
+                        val target=endpoint
+                        testing=true;tested="";error=""
+                        scope.launch{
+                            val success=withContext(Dispatchers.IO){runCatching{checkResolver(target)}.isSuccess}
+                            testing=false
+                            if(endpoint==target){
+                                if(success)tested=target else error="No valid DNS reply. Check the URL or network."
+                            }
+                        }
+                    }){Text(if(testing)"Testing…" else "Test provider")}
+                    if(tested.isNotBlank()&&tested==endpoint)Text("Verified DNS reply from this provider")
                 }
+                if(level!="Off"){
                 Text("Exceptions",Modifier.padding(12.dp))
                 Text("These domains use system DNS, even in Max mode.")
                 OutlinedTextField(domain,{domain=it;error=""},label={Text("Domain")},singleLine=true)
@@ -313,6 +340,7 @@ fun GeckoDnsDialog(browser:GeckoBrowser,settings:AppSettings,onClose:()->Unit){
                     else{exceptions=(exceptions+host).distinct();domain="";error=""}
                 }){Text("Add exception")}
                 exceptions.forEach{h->TextButton(onClick={exceptions=exceptions-h}){Text("Remove · $h")}}
+                }
             }
         }
     }

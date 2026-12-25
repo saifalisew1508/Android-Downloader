@@ -116,11 +116,12 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 collector=$!
 run_test(){
   local method="$1"
-  timeout 150 adb shell am instrument -w -r -e class "com.saif.downloader.ScreenshotTest#$method" com.saif.downloader.test/androidx.test.runner.AndroidJUnitRunner | tee "$logdir/$method.log"
+  timeout 230 adb shell am instrument -w -r -e class "com.saif.downloader.ScreenshotTest#$method" com.saif.downloader.test/androidx.test.runner.AndroidJUnitRunner | tee "$logdir/$method.log"
   grep -q 'OK (1 test)' "$logdir/$method.log"
 }
 if [[ "${VELOX_GLASS_TEST:-}" == "true" ]]; then
   run_test captureGlass
+  adb logcat -d -s DownloaderScreenshots:I | grep "Resolver test" || true
   collect_frames
   test "$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l)" -ge 6
   exit 0

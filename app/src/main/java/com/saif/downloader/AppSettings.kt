@@ -293,11 +293,11 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 }
             }
             "Ad blocking"->{
-                PreferenceRow(if(settings.geckoEnabled)"Filter ad media" else "Block website ads","Exclude known advertising networks",adBlock,{adBlock=it;settings.adBlock=it})
+                PreferenceRow("Block website ads","Block matching page requests and media",adBlock,{adBlock=it;settings.adBlock=it})
                 if(adBlock) {
                 if(!settings.geckoEnabled)PreferenceRow("Hide ad elements","Apply supported EasyList cosmetic rules",cosmeticAds,{cosmeticAds=it;settings.cosmeticAds=it})
                 Text("Filter lists",style=MaterialTheme.typography.titleMedium)
-                Text("Independent network filters; not the browser extensions.",style=MaterialTheme.typography.bodySmall)
+                Text("Only supported domain and path rules apply. Reload open pages after changes.",style=MaterialTheme.typography.bodySmall)
                 FilterProfile.entries.forEach{profile->
                     var enabled by remember(profile){mutableStateOf(settings.filterEnabled(profile))}
                     var count by remember(profile){mutableIntStateOf(AdBlock.ruleCount(profile))}
@@ -361,7 +361,10 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 HorizontalDivider()
                 Text("VPN",style=MaterialTheme.typography.titleMedium)
                 val connectivity=context.getSystemService(android.net.ConnectivityManager::class.java)
-                val vpn=runCatching{connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true}.getOrDefault(false)
+                var vpn by remember{mutableStateOf(false)}
+                LaunchedEffect(connectivity){while(true){vpn=runCatching{connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true}.getOrDefault(false)
+                    delay(2000)
+                }}
                 Text(if(vpn)"System VPN active" else "System VPN not detected",style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS))}.onFailure{notice="VPN settings unavailable"}}){Text("Open Android VPN settings")}
             }
@@ -410,7 +413,7 @@ private fun StoredToggle(title:String,description:String,initial:Boolean,save:(B
 
 @Composable
 private fun PreferenceRow(title:String,description:String,checked:Boolean,onChange:(Boolean)->Unit) {
-    Row(Modifier.fillMaxWidth().glassRow().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.settingsCapsule().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {Text(title,style=MaterialTheme.typography.titleMedium);if(description.isNotBlank())Text(description,style=MaterialTheme.typography.bodySmall)}
         Switch(checked=checked,onCheckedChange=onChange)
     }

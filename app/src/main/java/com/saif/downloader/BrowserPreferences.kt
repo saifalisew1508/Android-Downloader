@@ -19,18 +19,29 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private const val SECURITY="Security and privacy"
+private val privacyItems=listOf("DNS over HTTPS","Ad blocking","Network","Device privacy","Private browsing",
+    "HTTPS-Only Mode","Enhanced Tracking Protection","Site settings","Delete browsing data","Delete browsing data on quit",
+    "Notifications","Data collection","Local Network Access / Nearby Devices")
+
 private val groups=linkedMapOf(
     "General" to listOf("Search","Tabs","Homepage","Customize","Passwords","Autofill","Accessibility","Language","Translations","Page summaries","Set as default browser"),
-    "Privacy and security" to listOf("Private browsing","HTTPS-Only Mode","DNS over HTTPS","Enhanced Tracking Protection","Site settings","Delete browsing data","Delete browsing data on quit","Notifications","Data collection"),
-    "Advanced" to listOf("Extensions","Ad blocking","Open links in apps","Download Settings","Network","Browser engine","Browser Labs","Remote debugging via USB","Local Network Access / Nearby Devices"),
+    "Advanced" to listOf(SECURITY,"Extensions","Open links in apps","Download Settings","Browser engine","Browser Labs","Remote debugging via USB"),
     "About" to listOf("Feedback","About Velox")
 )
 
 @Composable
+internal fun Modifier.settingsCapsule():Modifier {
+    val height=with(androidx.compose.ui.platform.LocalDensity.current){78.sp.toDp().coerceAtLeast(78.dp)}
+    return fillMaxWidth().glassRow().height(height)
+}
+
+@Composable
 private fun Option(label:String,detail:String="",click:()->Unit){
-    Column(Modifier.fillMaxWidth().glassRow().clickable(onClick=click).padding(horizontal=18.dp,vertical=15.dp)){
-        Text(label,style=MaterialTheme.typography.bodyLarge)
-        if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.settingsCapsule().clickable(onClick=click).padding(horizontal=18.dp),verticalArrangement=Arrangement.Center){
+        Text(label,style=MaterialTheme.typography.bodyLarge,maxLines=if(detail.isBlank())2 else 1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -44,10 +55,12 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
     var sheet by remember{mutableStateOf("")}
     var confirm by remember{mutableStateOf(false)}
     val scroll=rememberScrollState()
+    val privacyScroll=rememberScrollState()
     fun back(){
         when{
             section in listOf("Default search engine","Manage alternative search engines")->section="Search"
             section=="Auto convert to MP4"->section="Download Settings"
+            section in privacyItems && !searching->section=SECURITY
             section.isNotEmpty()->section=""
             searching->{searching=false;query=""}
             else->exit()
@@ -61,6 +74,23 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         runCatching{context.startActivity(intent)}.onFailure{context.startActivity(Intent(Settings.ACTION_SETTINGS))}
     }
     fun detail(name:String)=when(name){
+        SECURITY->"Secure DNS, ad blocking and device privacy"
+        "Ad blocking"->if(settings.adBlock)"On · Filters and blocked domains" else "Off · Manage ad filters"
+        "Device privacy"->"Fingerprinting, VPN and network status"
+        "Private browsing"->"Private tabs and screenshot permissions"
+        "Site settings"->"Camera, microphone, location and cookies"
+        "Delete browsing data"->"Choose which local data to remove"
+        "Data collection"->"Review data sharing"
+        "Local Network Access / Nearby Devices"->"Manage nearby device access in Android"
+        "Browser Labs"->"Preloading, previews and media checks"
+        "Browser engine"->if(settings.geckoEnabled)"GeckoView" else "Android WebView"
+        "Passwords"->"Manage saved logins"
+        "Autofill"->"Choose a filling service"
+        "Accessibility"->"Text size and website zoom"
+        "Translations"->"Language and translation tools"
+        "Page summaries"->"On-device highlights and gestures"
+        "Feedback"->"Report a problem on GitHub"
+        "About Velox"->"Version, updates and licenses"
         "Search"->settings.choice("engine","Google")
         "Tabs"->if(settings.restoreTabs)"Restore tabs" else "Start fresh"
         "Homepage"->if(settings.restoreTabs&&!settings.flag("home_start",false))"Open on last tab" else "Open on homepage"
@@ -68,7 +98,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         "Language"->settings.choice("language","System")
         "HTTPS-Only Mode"->settings.choice("https","Off")
         "Enhanced Tracking Protection"->settings.choice("protection","Standard")
-        "DNS over HTTPS"->settings.dnsLevel()+ (Uri.parse(settings.geckoDns).host?.let{" · $it"}?:"")
+        "DNS over HTTPS"->if(!settings.geckoEnabled)"Use GeckoView for secure DNS" else settings.dnsLevel()+ (Uri.parse(settings.geckoDns).host?.let{" · $it"}?:"")
         "Delete browsing data on quit"->if(settings.flag("quit_clear",false))"On" else "Off"
         "Open links in apps"->if(settings.externalApps)"Allow in legacy WebView" else "Off"
         "Notifications"->if(context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())"Allowed" else "Not allowed"
@@ -79,7 +109,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
     }
     @Composable fun toggle(label:String,key:String,default:Boolean=false,save:(Boolean)->Unit={settings.setFlag(key,it)}){
         var checked by remember(key){mutableStateOf(settings.flag(key,default))}
-        Row(Modifier.fillMaxWidth().glassRow().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.settingsCapsule().padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically){
             Text(label,Modifier.weight(1f))
             Switch(checked,{checked=it;save(it)})
         }
@@ -122,8 +152,9 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                     }
                 }
                 var matches=0
-                groups.forEach{(heading,entries)->
-                    val visible=entries.filter{(heading+" "+it+" "+detail(it)).contains(query.trim(),true)}
+                val visibleGroups=if(searching && query.isNotBlank())groups+mapOf(SECURITY to privacyItems) else groups
+                visibleGroups.forEach{(heading,entries)->
+                    val visible=entries.filter{(heading+" "+it+" "+detail(it)+if(it=="DNS over HTTPS")" Secure DNS" else if(it=="Ad blocking")" ad blocker adblocker" else "").contains(query.trim(),true)}
                     matches+=visible.size
                     if(visible.isNotEmpty()){
                         HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
@@ -137,11 +168,14 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                                 Option("Open Android default apps","Browser app"){openDefaults(context)}
                             }else if(name=="Remote debugging via USB"){
                                 var debug by remember{mutableStateOf(browser.runtime.settings.getRemoteDebuggingEnabled())}
-                                Row(Modifier.fillMaxWidth().glassRow().padding(18.dp),verticalAlignment=Alignment.CenterVertically){
-                                    Text(name,Modifier.weight(1f))
+                                Row(Modifier.settingsCapsule().padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Column(Modifier.weight(1f)){
+                                        Text(name,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        Text("Inspect tabs from a computer",style=MaterialTheme.typography.bodyMedium)
+                                    }
                                     Switch(debug,{debug=it;browser.runtime.settings.setRemoteDebuggingEnabled(it)})
                                 }
-                            }else Option(name,detail(name)){
+                            }else Option(if(name=="Local Network Access / Nearby Devices")"Local network access" else name,detail(name)){
                                 when(name){
                                     "Set as default browser"->defaultBrowser(context)
                                     "Extensions"->sheet=name
@@ -155,6 +189,25 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                 }
                 if(matches==0)Text("No settings found",Modifier.padding(18.dp))
             }
+        }else if(section==SECURITY){
+            Column(Modifier.fillMaxWidth().verticalScroll(privacyScroll).then(inset)){
+                privacyItems.forEach{name->
+                    val label=when(name){
+                        "Local Network Access / Nearby Devices"->"Local network access"
+                        "Network"->"Android network settings"
+                        "DNS over HTTPS"->"Secure DNS"
+                        "Ad blocking"->"Ad blocker"
+                        else->name
+                    }
+                    Option(label,detail(name)){
+                        when(name){
+                            "Notifications"->launch(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            "Local Network Access / Nearby Devices"->launch(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,true)
+                            else->section=name
+                        }
+                    }
+                }
+            }
         }else key(section){
             if(section in listOf("Download Settings","Network","Feedback","Browser engine","Ad blocking","Delete browsing data","Customize","Auto convert to MP4")){
                 if(section=="Download Settings"||section=="Ad blocking")Spacer(inset)
@@ -163,6 +216,16 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                 Box(Modifier.weight(1f).then(if(section=="Download Settings"||section=="Ad blocking")Modifier else inset)){legacy(section)}
             }else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).then(inset)){
                 when(section){
+                    "Device privacy"->{
+                        Text("Secure DNS encrypts lookups. Websites still see your public IP. A VPN changes the route for apps it covers.",Modifier.padding(16.dp))
+                        NetworkPrivacyStatus()
+                        Option("VPN settings","Choose a VPN in Android"){launch(Settings.ACTION_VPN_SETTINGS)}
+                        Text("Reduce identifying browser signals in GeckoView. Some sites may work differently. This cannot hide your identity when signed in.",Modifier.padding(16.dp))
+                        toggle("Fingerprinting protection","fingerprint",true){settings.setFlag("fingerprint",it);browser.applyPreferences()}
+                        toggle("Global Privacy Control","gpc"){settings.setFlag("gpc",it);browser.applyPreferences()}
+                        toggle("Preload pages","preload",true)
+                        Text("Preloading contacts linked sites before you open them. Turn it off to limit these connections.",Modifier.padding(16.dp))
+                    }
                     "Browser Labs"->{
                         Text("Parallel media checks",Modifier.padding(18.dp),style=MaterialTheme.typography.titleMedium)
                         Text("Choose how many sources the browser verifies at once. All results stay available.",Modifier.padding(horizontal=18.dp))
@@ -387,4 +450,23 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
     }
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Clear data and close tabs?")},confirmButton={TextButton(onClick={confirm=false;clear()}){Text("Clear")}},dismissButton={TextButton(onClick={confirm=false}){Text("Cancel")}})
     
+}
+
+@Composable
+private fun NetworkPrivacyStatus(){
+    val manager=LocalContext.current.getSystemService(android.net.ConnectivityManager::class.java)
+    var summary by remember{mutableStateOf("Checking connection…")}
+    LaunchedEffect(manager){
+        while(true){
+            val network=manager.activeNetwork
+            val caps=manager.getNetworkCapabilities(network)
+            val properties=manager.getLinkProperties(network)
+            val vpn=caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true
+            summary=if(network==null)"Offline" else
+                (if(vpn)"VPN detected" else "No VPN detected")+" · Android Private DNS "+
+                    (if(properties?.isPrivateDnsActive==true)"active" else "inactive")
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    Text(summary,Modifier.padding(16.dp),style=MaterialTheme.typography.titleMedium)
 }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Velox media bridge",
-  "version": "2.3",
+  "version": "2.4",
   "browser_specific_settings": {
     "gecko": {
       "id": "media-bridge@android-downloader.local"
@@ -12,6 +12,7 @@
     "nativeMessagingFromContent",
     "geckoViewAddons",
     "webRequest",
+    "webRequestBlocking",
     "http://*/*",
     "https://*/*"
   ],
@@ -46,6 +47,7 @@
   ],
   "background": {
     "scripts": [
+      "blocking.js",
       "sizes.js"
     ]
   }

@@ -36,6 +36,7 @@ jobs:
       - run: node scripts/sizes-test.cjs
       - run: node scripts/preload.test.cjs
       - run: node scripts/feed.test.cjs
+      - run: node scripts/blocking.test.cjs
       - run: gradle :app:assembleDebug :app:testDebugUnitTest -PdeviceApks --no-daemon
       - if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[glass-test]')
         run: gradle :app:assembleDebugAndroidTest --no-daemon

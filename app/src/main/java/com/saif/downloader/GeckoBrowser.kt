@@ -112,7 +112,14 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         if(index>=0){selected=index;persist()}
     }
     init{
-        applyDns(settings.geckoDns,settings.dnsLevel(),settings.values("dnsExceptions"));applyPreferences()
+        try{
+            applyDns(settings.geckoDns,settings.dnsLevel(),settings.values("dnsExceptions"))
+        }catch(_:IllegalArgumentException){
+            // A malformed saved custom URL must not force a silent plaintext fallback.
+            applyDns("https://invalid.invalid/dns-query","Max",emptyList())
+            android.widget.Toast.makeText(context,"Invalid saved DNS. Choose a provider in Security and privacy.",1).show()
+        }
+        applyPreferences()
         val urls=if(settings.restoreTabs)settings.values("gecko_tabs").filter{validatedUrl(it)!=null}.take(20)else emptyList()
         val labels=settings.values("gecko_labels")
         val times=settings.values("gecko_times")
@@ -138,6 +145,14 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         controller.ensureBuiltIn("resource://android/assets/media-bridge/",MEDIA_EXTENSION).accept({ext->
             if(!closed&&ext!=null){
                 extension=ext
+                ext.setMessageDelegate(object:WebExtension.MessageDelegate{
+                    override fun onMessage(nativeApp:String,message:Any,sender:WebExtension.MessageSender):GeckoResult<Any>?{
+                        if(closed||sender.session!=null||message !is JSONObject||!settings.adBlock)return GeckoResult.fromValue<Any>(false)
+                        val site=AdBlock.host(message.optString("page"))
+                        val blocked=AdBlock.blocked(message.optString("resource"),site,settings)
+                        return GeckoResult.fromValue<Any>(blocked)
+                    }
+                },"velox_filter")
                 tabs.forEach{attachBridge(it,ext)}
                 bridgeStatus="Media detector ready"
             }
@@ -157,6 +172,8 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             "Custom"->trackerTypes.entries.fold(0){mask,(name,bit)->if(settings.flag("block_$name",true))mask or bit else mask}
             else->ContentBlocking.AntiTracking.DEFAULT
         })
+        runtime.settings.setFingerprintingProtection(settings.flag("fingerprint",true))
+        runtime.settings.setFingerprintingProtectionPrivateBrowsing(true)
         runtime.settings.setGlobalPrivacyControl(settings.flag("gpc",false))
         applyCookies()
         tabs.forEach{it.session.settings.setUseTrackingProtection(protection!="Off")}
@@ -174,18 +191,19 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
     }
     fun applyDns(endpoint:String,level:String,exceptions:List<String>){
         val manual=level=="Increased"||level=="Max"
-        val url=endpoint.trim()
-        if(manual)require(validatedUrl(url)!=null && url.startsWith("https://") && '#' !in url){"Enter an HTTPS resolver URL"}
+        val url=if(manual)resolverUrl(endpoint) else ""
+        require(exceptions.all(::validDnsException)){"Invalid DNS exception"}
+        val mode=when(level){
+            "Default"->GeckoRuntimeSettings.TRR_MODE_OFF
+            "Increased"->GeckoRuntimeSettings.TRR_MODE_FIRST
+            "Max"->GeckoRuntimeSettings.TRR_MODE_ONLY
+            else->GeckoRuntimeSettings.TRR_MODE_DISABLED
+        }
         runtime.settings.apply{
-            setTrustedRecursiveResolverExcludedDomains(exceptions)
-            setTrustedRecursiveResolverUri(if(manual)url else "")
-            setTrustedRecursiveResolverMode(when(level){
-                "Default"->GeckoRuntimeSettings.TRR_MODE_OFF
-                "Increased"->GeckoRuntimeSettings.TRR_MODE_FIRST
-                "Max"->GeckoRuntimeSettings.TRR_MODE_ONLY
-                else->GeckoRuntimeSettings.TRR_MODE_DISABLED
-            })
             setDohAutoselectEnabled(level=="Default")
+            setTrustedRecursiveResolverExcludedDomains(exceptions)
+            setTrustedRecursiveResolverUri(url)
+            setTrustedRecursiveResolverMode(mode)
         }
         settings.geckoDns=if(manual)url else ""
         settings.choose("dnsLevel",level)
@@ -485,7 +503,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         if(!allowUndo)android.os.Handler(android.os.Looper.getMainLooper()).post{old.session.close()}
         persist()
     }
-    fun close(){dismissUndo();closed=true;addons.close();handler.removeCallbacks(startWaiting);attachment?.discardBody();attachment=null;fileScope.coroutineContext[kotlinx.coroutines.Job]?.cancel();tabs.forEach{it.session.close()};tabs.clear();controller.setPromptDelegate(null)}
+    fun close(){dismissUndo();closed=true;extension?.setMessageDelegate(null,"velox_filter");addons.close();handler.removeCallbacks(startWaiting);attachment?.discardBody();attachment=null;fileScope.coroutineContext[kotlinx.coroutines.Job]?.cancel();tabs.forEach{it.session.close()};tabs.clear();controller.setPromptDelegate(null)}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

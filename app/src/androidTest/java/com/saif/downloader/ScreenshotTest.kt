@@ -84,14 +84,35 @@ class ScreenshotTest {
         shot("02-clear-glass")
         compose.onNodeWithContentDescription("Back").performClick()
         shot("03-settings-clear")
+        compose.onNodeWithText("Security and privacy").performScrollTo().performClick()
+        shot("03-security")
+        tap("Secure DNS")
+        compose.onNodeWithText("Selected provider only",substring=true).performScrollTo().performClick()
+        shot("03-dns")
+        val providerStatus=runCatching{checkResolver(secureResolvers.getValue("Cloudflare (1.1.1.1)"))}.exceptionOrNull()
+        android.util.Log.i("DownloaderScreenshots","Resolver test: "+(providerStatus?.javaClass?.simpleName?:"valid DNS answer received"))
+        tap("Apply")
+        compose.runOnUiThread{
+            check(AppSettings(compose.activity).dnsLevel()=="Max")
+            val engine=GeckoHost.get(compose.activity).settings
+            check(engine.getTrustedRecusiveResolverMode()==org.mozilla.geckoview.GeckoRuntimeSettings.TRR_MODE_ONLY)
+            check(engine.getTrustedRecursiveResolverUri()==secureResolvers.getValue("Cloudflare (1.1.1.1)"))
+            check(engine.getFingerprintingProtection())
+        }
+        tap("Ad blocker")
+        compose.onNodeWithText("Block website ads").assertExists()
+        shot("03-adblock")
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onAllNodesWithText("Site settings").onFirst().performScrollTo().performClick()
         listOf("Location","Camera","Microphone").forEach{compose.onNodeWithText(it).assertExists()}
         shot("03-permissions")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         shot("04-home")
         compose.onNodeWithContentDescription("Browser menu").performClick()
         shot("05-menu")
+        verifyBlocker(compose.activity){action->compose.runOnUiThread{action()}}
     }
 
     @Test fun captureActualApp(){
