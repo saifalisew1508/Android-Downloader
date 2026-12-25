@@ -578,7 +578,7 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,offerDefault:B
                     }
                     coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)))
                 }
-                MenuShortcuts(settings,available.size,expandedAddons,if(site)AdBlock.host(tab.url) else "",open){
+                MenuShortcuts(settings,available.size,expandedAddons,if(site && !tab.privateMode)AdBlock.host(tab.url) else "",open){
                     if(available.isEmpty() || !site){browser.manageId="";open("Extensions")}
                     else expandedAddons=!expandedAddons
                 }

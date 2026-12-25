@@ -20,7 +20,9 @@ internal enum class Route { CHECKING, OFFLINE, ONLINE, LIMITED, PORTAL, UNKNOWN 
 internal data class NetworkStatus(
     val route: Route = Route.CHECKING,
     val vpn: Boolean = false,
-    val privateDns: String? = null
+    val privateDns: String? = null,
+    val link: String? = null,
+    val metered: Boolean? = null
 ) {
     val summary: String get() = when (route) {
         Route.CHECKING -> "Checking connection…"
@@ -37,12 +39,23 @@ internal data class NetworkStatus(
         }
     }
 
+    val details: String? get() {
+        val cost = when (metered) {
+            true -> "Metered"
+            false -> "Unmetered"
+            null -> null
+        }
+        return listOfNotNull(link, cost).joinToString(" · ").takeIf { it.isNotBlank() }
+    }
+
     // Describe configuration separately from observed transport. A configured
     // resolver cannot prove a particular lookup travelled over HTTPS.
     fun badge(level: String): String = when {
         route == Route.CHECKING -> "…"
         route == Route.OFFLINE -> "Offline"
         route == Route.UNKNOWN -> "Unknown"
+        route == Route.PORTAL -> "Sign in"
+        route == Route.LIMITED -> "Limited"
         vpn -> "VPN on"
         level == "Max" -> "DNS max"
         level == "Increased" -> "DNS first"

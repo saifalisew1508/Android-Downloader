@@ -1,5 +1,7 @@
 # Velox • Android and iOS
 
+[**Download latest Velox release**](https://github.com/saifalisew1508/Velox/releases/latest)
+
 [Versioned downloads and changelogs](https://github.com/saifalisew1508/Velox/releases) · [Play Store preparation](PLAY-STORE.md)
 
 Versioned GitHub downloads start with [0.24.0](releases/0.24.0.md). Select a release for a particular version. Versions 0.33.0 and 0.34.0 used different temporary debug certificates. Keep the installed app and its data until you have a migration plan. Only the original signing key can deliver a compatible update for those installations. The Play bundle filename records its signing status. GitHub publishing does not submit to a store.
