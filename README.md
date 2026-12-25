@@ -2,7 +2,7 @@
 
 [Versioned downloads and changelogs](https://github.com/saifalisew1508/Velox/releases) · [Play Store preparation](PLAY-STORE.md)
 
-Versioned GitHub downloads start with [0.24.0](releases/0.24.0.md). Select a release for a particular version. The Android APKs are test builds. The Play bundle filename records its signing status. GitHub publishing does not submit to a store.
+Versioned GitHub downloads start with [0.24.0](releases/0.24.0.md). Select a release for a particular version. Versions 0.33.0 and 0.34.0 used different temporary debug certificates. Keep the installed app and its data until you have a migration plan. Only the original signing key can deliver a compatible update for those installations. The Play bundle filename records its signing status. GitHub publishing does not submit to a store.
 
 For a new release, increment versionCode and versionName in app/build.gradle.kts and add releases/VERSION.md for that version before merging to main. The Android and Windows jobs publish packages and SHA-256 checksums together. The iOS job attaches its packages and separate checksums after simulator testing on the same commit. Published files are never overwritten.
 
@@ -88,3 +88,9 @@ Per-tab, per-page probe cache retains success and failure until navigation or ma
 The default engine is Mozilla GeckoView (MPL 2.0), with original app branding and UI. Browser menu provides signed AMO XPI installation/permission prompts, add-on enable/disable, remove and options, plus browser-specific encrypted DNS providers. Existing WebView engine is selectable as a compatibility fallback. A privileged built-in extension observes HTML video sources and manifest requests associated with blob playback, and passes bounded metadata to the existing media verification/download engine. DRM, blocked responses and unsupported segmented media are not bypassed. Firefox account sync, extension toolbar popups, password management, and all Firefox Android UI features are not included in this first migration.
 Mozilla GeckoView source and license: https://firefox-source-docs.mozilla.org/mobile/android/geckoview/ and https://www.mozilla.org/MPL/2.0/. Mozilla/Firefox names identify the upstream engine only, not this app's branding.
 
+
+## Android release signing
+
+Debug APKs stay in Actions artifacts. Without a signer, releases omit standalone APKs. For first-time setup on a trusted Linux or WSL machine with JDK 17 and authenticated GitHub CLI admin access, run `bash scripts/setup-signing.sh`. Use a strong unique password. Back up the key offline and store its password separately. Restrict workflow changes and main branch access before uploading credentials.
+
+For an existing release key, keep the four secrets documented in PLAY-STORE.md and set the Actions repository variable VELOX_CERT_SHA256 to the lowercase SHA-256 digest of the DER signing certificate (64 hex digits without separators). Every ABI must match. If setup was interrupted, finish any missing settings manually using the same key. Never commit a keystore. Publish a new version after configuration. An existing published tag is left unchanged.
