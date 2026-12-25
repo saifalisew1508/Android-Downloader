@@ -10,6 +10,20 @@ For a new release, increment versionCode and versionName in app/build.gradle.kts
 
 On an Apple Silicon Mac with Xcode, run `bash ios/build.sh` and optionally `bash ios/smoke.sh` with RUNNER_TEMP set to an empty temporary directory. The app uses UIKit and WebKit on iOS 16+. Extract the arm64 simulator archive and drag Velox.app onto an iPhone simulator. The unsigned device IPA requires appropriate signing and provisioning. This first iOS version supports browsing, visual tabs, direct file downloads and sharing. Advanced Android media detection and extension features are Android-only.
 
+## Android browser menu
+
+The GeckoView menu has four shortcuts. Tap **VPN/DNS** for the active network, VPN profile and DNS controls. **Extensions** opens the manager on the home screen and shows enabled add-on actions on a page. **Ad Blocker** toggles Velox filters. Hold it to edit allowed sites and filter lists. Reload the page after a change. Installed blockers have independent switches. **Night mode** changes the app theme and the color preference sent to websites. Hold it to follow the device theme.
+
+### Connecting a VPN
+
+On an Android 11+ device with IPsec tunnel support, choose **Add VPN profile**. Enter your provider’s server hostname, IKE identity, username and password. Use a server with an Android-trusted certificate. Choose **Save and connect** and approve Android’s prompt if requested. Connecting can replace another VPN and affect other apps. A VPN subscription or server is not included.
+
+Android stores the IKEv2 profile and credentials. Velox stores the server hostname for display. **Disconnect** retains the profile. **Remove profile** deletes it. To change providers, remove the current profile first. Android 13+ exposes the Velox session state. On Android 11 and 12 confirm the connection in Android VPN settings. The menu badge reports any VPN detected on the active network. Android 10 users can open system VPN settings.
+
+### DNS settings
+
+Choose **Configure Secure DNS** to set GeckoView DNS over HTTPS. Max uses the selected resolver without system fallback except for excluded domains. Increased permits fallback. Default lets GeckoView choose. Off uses Android DNS. Testing sends an example.com query directly to the chosen HTTPS endpoint and measures the response time. It checks that endpoint independently of how a particular page resolves. For Android Private DNS, copy a hostname and save it in Android settings. WebView and downloads use Android networking.
+
 ## Android development notes
 
 ## 0.13.0 • Browser settings and media

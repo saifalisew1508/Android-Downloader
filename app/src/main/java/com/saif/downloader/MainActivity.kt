@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
         val engine = DownloadEngine(this)
         setContent {
             val settings = remember { AppSettings(this) }
-            var theme by remember { mutableStateOf(settings.theme) }
+            val theme=settings.theme
             var page by rememberSaveable { mutableStateOf("Browser") }
             androidx.compose.runtime.SideEffect{siteAccess.browsing=page=="Browser"}
             var pendingDownload by rememberSaveable { mutableStateOf("") }
@@ -109,7 +109,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             DisposableEffect(browser) { onDispose { browser.close() } }
-            LaunchedEffect(Unit) {
+            LaunchedEffect(settings.adBlock) {
+                if(!settings.adBlock)return@LaunchedEffect
                 withContext(Dispatchers.IO) {
                     FilterProfile.entries.forEach { profile ->
                         if(!settings.adBlock||!settings.filterEnabled(profile))return@forEach
@@ -161,6 +162,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            LaunchedEffect(theme){
+                if(gecko.isInitialized())gecko.value.applyAppearance()
+            }
             val dark = when(theme) { "Light" -> false; "Dark" -> true; else -> isSystemInDarkTheme() }
             LaunchedEffect(incoming) {
                 if(incoming.isNotBlank()){
@@ -208,7 +212,7 @@ class MainActivity : ComponentActivity() {
                                 "Downloads" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,pendingDownload,{pendingDownload=""},false)}
                                 "Files" -> Box(Modifier.padding(horizontal=12.dp)){Downloads(engine,"",{},true)}
                                 else -> BrowserPreferences(settings,theme,gecko.value,{page="Browser"}, {browser.clearSites();gecko.value.clearSites()}){section->
-                                    SettingsPanel(section,settings,theme,onTheme={theme=it;settings.theme=it},onClearSites={browser.clearSites();if(gecko.isInitialized())gecko.value.clearSites()},onRestoreTabs={browser.persistTabs();if(gecko.isInitialized())gecko.value.persist()},onBrowserEngine={geckoEnabled=it},onClearCookies={if(gecko.isInitialized())gecko.value.clearCookies()},onCookieChange={if(gecko.isInitialized())gecko.value.applyCookies()})}
+                                    SettingsPanel(section,settings,theme,onTheme={settings.theme=it},onClearSites={browser.clearSites();if(gecko.isInitialized())gecko.value.clearSites()},onRestoreTabs={browser.persistTabs();if(gecko.isInitialized())gecko.value.persist()},onBrowserEngine={geckoEnabled=it},onClearCookies={if(gecko.isInitialized())gecko.value.clearCookies()},onCookieChange={if(gecko.isInitialized())gecko.value.applyCookies()})}
                             }
                         }
                     }

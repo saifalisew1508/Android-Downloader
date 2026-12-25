@@ -260,11 +260,12 @@ fun GeckoExtensions(browser:GeckoBrowser,initial:String="",onClose:()->Unit){
 fun GeckoDnsDialog(browser:GeckoBrowser,settings:AppSettings,onClose:()->Unit){
     val providers=secureResolvers
     var level by remember{mutableStateOf(settings.dnsLevel())}
-    var endpoint by remember{mutableStateOf(settings.geckoDns.ifBlank{providers.values.first()})}
+    var endpoint by remember{mutableStateOf(settings.geckoDns.ifBlank{settings.choice("lastResolver",providers.values.first())})}
     var other by remember{mutableStateOf(endpoint !in providers.values)}
     var error by remember{mutableStateOf("")}
     var testing by remember{mutableStateOf(false)}
     var tested by remember{mutableStateOf("")}
+    var latency by remember{mutableLongStateOf(0L)}
     val scope=rememberCoroutineScope()
     var exceptions by remember{mutableStateOf(settings.values("dnsExceptions"))}
     var domain by remember{mutableStateOf("")}
@@ -295,7 +296,7 @@ fun GeckoDnsDialog(browser:GeckoBrowser,settings:AppSettings,onClose:()->Unit){
                         "Increased" to "Selected provider first · Allow fallback to system DNS.").forEach{(mode,desc)->
                         Row(Modifier.settingsCapsule().clickable{level=mode}.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
                             RadioButton(level==mode,null)
-                            Text(desc,Modifier.padding(start=12.dp),style=MaterialTheme.typography.bodyMedium)
+                            Text("$mode · $desc",Modifier.padding(start=12.dp),style=MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }else Text("Android handles DNS lookups.",Modifier.padding(12.dp))
@@ -320,14 +321,16 @@ fun GeckoDnsDialog(browser:GeckoBrowser,settings:AppSettings,onClose:()->Unit){
                         val target=endpoint
                         testing=true;tested="";error=""
                         scope.launch{
+                            val start=android.os.SystemClock.elapsedRealtime()
                             val success=withContext(Dispatchers.IO){runCatching{checkResolver(target)}.isSuccess}
+                            latency=android.os.SystemClock.elapsedRealtime()-start
                             testing=false
                             if(endpoint==target){
                                 if(success)tested=target else error="No valid DNS reply. Check the URL or network."
                             }
                         }
                     }){Text(if(testing)"Testing…" else "Test provider")}
-                    if(tested.isNotBlank()&&tested==endpoint)Text("Verified DNS reply from this provider")
+                    if(tested.isNotBlank()&&tested==endpoint)Text("Verified DNS reply · ${latency} ms")
                 }
                 if(level!="Off"){
                 Text("Exceptions",Modifier.padding(12.dp))

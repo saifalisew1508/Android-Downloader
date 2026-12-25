@@ -24,33 +24,58 @@ internal fun resolverUrl(raw:String):String{
 
 // One IN A question for example.com, zero transaction ID for DoH caching.
 internal val resolverQuestion=byteArrayOf(0,0,1,0,0,1,0,0,0,0,0,0,7,101,120,97,109,112,108,101,3,99,111,109,0,0,1,0,1)
-internal fun validAnswer(bytes:ByteArray):Boolean{
-    if(bytes.size<resolverQuestion.size+16 || bytes.size>65535)return false
-    fun word(i:Int)=((bytes[i].toInt() and 255) shl 8) or (bytes[i+1].toInt() and 255)
-    if(word(0)!=0 || (word(2) and 0xfa0f)!=0x8000 || word(4)!=1 ||
-        !bytes.copyOfRange(12,resolverQuestion.size).contentEquals(resolverQuestion.copyOfRange(12,resolverQuestion.size)))return false
-    var p=resolverQuestion.size
-    repeat(word(6)){
-        while(true){
-            if(p>=bytes.size)return false
-            val length=bytes[p++].toInt() and 255
-            if(length==0)break
-            if(length>=192){p++;break}
-            if(length>63)return false
-            p+=length
+// This probe asks only for example.com A. Check the echoed question, answer
+// owner and all declared record boundaries before reporting success.
+internal fun validAnswer(bytes: ByteArray): Boolean {
+    if (bytes.size !in (resolverQuestion.size + 16)..65535) return false
+    fun octet(i: Int) = bytes[i].toInt() and 255
+    fun word(i: Int) = (octet(i) shl 8) or octet(i + 1)
+    if (word(0) != 0 || (word(2) and 0xfa4f) != 0x8000 || word(4) != 1 || word(6) == 0) return false
+    for (i in 12 until resolverQuestion.size) if (bytes[i] != resolverQuestion[i]) return false
+
+    var cursor = resolverQuestion.size
+    var found = false
+    val answers = word(6)
+    repeat(answers + word(8) + word(10)) { record ->
+        var offset = cursor
+        var end = -1
+        var jumps = 0
+        var length = 0
+        var matches = true
+        while (true) {
+            if (offset >= bytes.size) return false
+            val label = octet(offset)
+            if (label >= 192) {
+                if (offset + 1 >= bytes.size || ++jumps > 16) return false
+                val target = word(offset) and 0x3fff
+                if (target !in 12 until offset) return false
+                if (end < 0) end = offset + 2
+                offset = target
+                continue
+            }
+            if (label > 63 || offset + label >= bytes.size || length + label + 1 > 255) return false
+            for (i in 0..label) {
+                val pos = 12 + length++
+                if (pos >= resolverQuestion.size - 4 || resolverQuestion[pos] != bytes[offset + i]) matches = false
+            }
+            offset += label + 1
+            if (label == 0) break
         }
-        if(p+10>bytes.size)return false
-        val len=word(p+8)
-        if(p+10+len>bytes.size)return false
-        if(word(p)==1 && word(p+2)==1 && len==4)return true
-        p+=10+len
+        cursor = if (end < 0) offset else end
+        if (cursor + 10 > bytes.size) return false
+        val size = word(cursor + 8)
+        if (cursor + 10 + size > bytes.size) return false
+        if (record < answers && matches && length == resolverQuestion.size - 16 &&
+            word(cursor) == 1 && word(cursor + 2) == 1 && size == 4) found = true
+        cursor += 10 + size
     }
-    return false
+    return found && cursor == bytes.size
 }
 
 internal fun checkResolver(endpoint:String){
     val c=URI(resolverUrl(endpoint)).toURL().openConnection() as HttpsURLConnection
     try{
+        c.useCaches=false
         c.instanceFollowRedirects=false
         c.connectTimeout=5500
         c.readTimeout=5500

@@ -254,7 +254,7 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             BackHandler{open("")}
         }
         Box(Modifier.weight(1f).fillMaxWidth()){
-            if(home)Box(Modifier.fillMaxSize()){StartPage(browser,settings,dialog,open)}
+            if(home)Box(Modifier.fillMaxSize()){StartPage(browser,settings,dialog=="Add shortcut",open)}
             else{
                 val domain=Uri.parse(tab.url).host.orEmpty().lowercase()
                 val fill=settings.flag("autofill",true)&&(!tab.privateMode||settings.flag("privateFill",false))&&domain.isNotBlank()&&
@@ -309,7 +309,20 @@ internal fun BrowserChrome(browser:GeckoBrowser,settings:AppSettings,dialog:Stri
             }
         }
     }
-    if(dialog=="Menu")BrowserMenu(browser,settings,open)
+    // Query the browser role outside the tap -> first frame path.
+    var offerDefault by remember(context){mutableStateOf(false)}
+    val roleScope=rememberCoroutineScope()
+    androidx.lifecycle.compose.LifecycleResumeEffect(context){
+        val job=roleScope.launch{
+            offerDefault=withContext(Dispatchers.IO){
+                val roles=context.getSystemService(android.app.role.RoleManager::class.java) ?: return@withContext false
+                val role=android.app.role.RoleManager.ROLE_BROWSER
+                runCatching{roles.isRoleAvailable(role) && !roles.isRoleHeld(role)}.getOrDefault(false)
+            }
+        }
+        onPauseOrDispose{job.cancel()}
+    }
+    if(dialog=="Menu")BrowserMenu(browser,settings,offerDefault,open)
 
 }
 
@@ -326,7 +339,7 @@ private fun PageProgress(tab:GeckoTab,modifier:Modifier){
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,open:(String)->Unit){
+private fun StartPage(browser:GeckoBrowser,settings:AppSettings,addingShortcut:Boolean,open:(String)->Unit){
     val privateMode=browser.current.privateMode
     val ink=if(privateMode)Color.White else MaterialTheme.colorScheme.onBackground
     var shortcuts by remember{mutableStateOf(settings.values("shortcuts"))}
@@ -384,8 +397,8 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
         Spacer(Modifier.height(22.dp))
         if(settings.flag("protection_button",true))TextButton(onClick={open("Protection")},modifier=Modifier.lens(26).padding(horizontal=8.dp)){Icon(Icons.Default.Lock,null,Modifier.size(17.dp));Spacer(Modifier.width(8.dp));Text(if(settings.choice("protection","Standard")=="Off")"Protection off" else "You’re protected")}
         if(!privateMode)listOf("history" to "Recently visited","bookmarks" to "Bookmarks").forEach{(key,title)->
-            val links=settings.values(key).take(4)
-            if(settings.flag("home_"+key,false)&&links.isNotEmpty()){
+            val links=if(settings.flag("home_"+key,false))settings.firstLinks(key,4) else emptyList()
+            if(links.isNotEmpty()){
                 Spacer(Modifier.height(20.dp))
                 Text(title,Modifier.fillMaxWidth().padding(8.dp),style=MaterialTheme.typography.titleMedium)
                 links.forEach{link->Text(Uri.parse(link).host.orEmpty(),Modifier.fillMaxWidth().clickable{browser.navigate(link)}.padding(12.dp),maxLines=1)}
@@ -393,7 +406,7 @@ private fun StartPage(browser:GeckoBrowser,settings:AppSettings,dialog:String,op
         }
     }
     val candidate=if("://" in input)input.trim() else "https://"+input.trim()
-    if(dialog=="Add shortcut")AlertDialog(onDismissRequest={open("")},title={Text("Add shortcut")},text={OutlinedTextField(input,{input=it},singleLine=true,label={Text("Website URL")})},confirmButton={
+    if(addingShortcut)AlertDialog(onDismissRequest={open("")},title={Text("Add shortcut")},text={OutlinedTextField(input,{input=it},singleLine=true,label={Text("Website URL")})},confirmButton={
         TextButton(onClick={shortcuts=(listOf(candidate)+sites).distinct();settings.save("shortcuts",shortcuts);input="";open("")},enabled=validatedUrl(candidate)!=null){Text("Add")}
     },dismissButton={TextButton(onClick={open("")}){Text("Cancel")}})
 }
@@ -516,23 +529,24 @@ private fun TabGrid(browser:GeckoBrowser,previews:Boolean,settings:AppSettings,o
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)->Unit){
+private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,offerDefault:Boolean,open:(String)->Unit){
     val tab=browser.current
     val context=LocalContext.current
     val site=validatedUrl(tab.url)!=null
     val colors=MaterialTheme.colorScheme
     var more by remember{mutableStateOf(false)}
     var expandedAddons by remember{mutableStateOf(false)}
-    var available by remember{mutableStateOf<List<org.mozilla.geckoview.WebExtension>>(emptyList())}
-    var firstAddon by remember{mutableStateOf<org.mozilla.geckoview.WebExtension?>(null)}
-    var extensions by remember{mutableStateOf("")}
-    LaunchedEffect(browser){
-        browser.controller.list().accept({list->
-            available=list.orEmpty().filter{it.metaData?.enabled==true && it.id!="media-bridge@android-downloader.local" && (!tab.privateMode || it.metaData?.allowedInPrivateBrowsing==true)}
-            firstAddon=available.firstOrNull()
-            extensions=available.joinToString(", "){it.metaData?.name?:it.id}
-        },{})
+    val installed=browser.addons.installedList
+    val available=remember(installed,tab.privateMode){
+        installed.filter{it.metaData?.enabled==true && (!tab.privateMode || it.metaData?.allowedInPrivateBrowsing==true)}
     }
+    val scene=LocalScene.current
+    DisposableEffect(scene){
+        scene.pauseWallpaperSampling=true
+        onDispose{scene.pauseWallpaperSampling=false}
+    }
+    val sheet=rememberModalBottomSheetState(skipPartiallyExpanded=true)
+    val showDefault=remember(site){!site && offerDefault}
     @Composable fun RowScope.action(icon:ImageVector,name:String,enabled:Boolean=true,click:()->Unit){
         Column(Modifier.weight(1f).glassMotion().clickable(enabled=enabled,onClick=click).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
             val tint=if(enabled)colors.onSurface else colors.onSurface.copy(alpha=.38f)
@@ -543,105 +557,106 @@ private fun BrowserMenu(browser:GeckoBrowser,settings:AppSettings,open:(String)-
     }
     @Composable fun entry(icon:ImageVector,name:String,detail:String="",click:()->Unit={open(name)}){
         Row(Modifier.fillMaxWidth().glassMotion().clickable(onClick=click).padding(horizontal=17.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
-            if(name=="Extensions"&&firstAddon!=null)AddonIcon(firstAddon) else Icon(icon,null,tint=colors.onSurfaceVariant)
-            Column(Modifier.weight(1f).padding(start=if(name=="Extensions"&&firstAddon!=null)0.dp else 16.dp)){
+            Icon(icon,null,tint=colors.onSurfaceVariant)
+            Column(Modifier.weight(1f).padding(start=16.dp)){
                 Text(name,style=MaterialTheme.typography.titleMedium)
                 if(detail.isNotBlank())Text(detail,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
             if(name=="Desktop site")Text(if(tab.desktop)"On" else "Off")
-            if(name=="Extensions" && available.isNotEmpty()){
-                Text(available.size.toString())
-                Icon(if(expandedAddons)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
-            }
             if(name=="More")Icon(if(more)Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,null)
         }
     }
-    ModalBottomSheet(onDismissRequest={open("")},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),containerColor=colors.background){
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=10.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            if(!site&&!context.getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))Row(Modifier.fillMaxWidth().glassMotion().lens(24).clickable{open("");defaultBrowser(context)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){
-                    Text("Make Velox your default",style=MaterialTheme.typography.titleMedium)
-                    Text("Open links in Velox",style=MaterialTheme.typography.bodySmall)
-                }
-                coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)))
-            }
-            if(site)Row(Modifier.fillMaxWidth()){
-                action(Icons.Default.ArrowBack,"Back",browser.canReturn(tab)){open("");browser.goBack(tab)}
-                action(Icons.Default.ArrowForward,"Forward",tab.forward){open("");tab.session.goForward()}
-                action(Icons.Default.Share,"Share"){open("");context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,tab.url),"Share"))}
-                action(Icons.Default.Refresh,"Refresh"){open("");browser.reload()}
-            }
-            Column(Modifier.lens(26,colors.surface,.83f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                if(site){
-                    entry(Icons.Default.Star,"Bookmark page"){settings.save("bookmarks",listOf(tab.url)+settings.values("bookmarks"));open("")}
-                    entry(Icons.Default.Search,"Find in page")
-                    entry(Icons.Default.Settings,"Desktop site"){
-                        tab.desktop=!tab.desktop
-                        tab.session.settings.userAgentMode=if(tab.desktop)GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-                        tab.session.settings.viewportMode=if(tab.desktop)GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
-                        browser.reload();open("")
+    ModalBottomSheet(onDismissRequest={open("")},sheetState=sheet,containerColor=colors.background){
+        // Keep a stable sheet height during entry. Attach wallpaper sampling only once it settles.
+        val plane=LocalPlane.current
+        CompositionLocalProvider(LocalPlane provides if(sheet.currentValue==SheetValue.Expanded && sheet.targetValue==SheetValue.Expanded)plane else null){
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=12.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                if(showDefault)Row(Modifier.fillMaxWidth().glassMotion().lens(24).clickable{open("");defaultBrowser(context)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text("Make Velox your default",style=MaterialTheme.typography.titleMedium)
+                        Text("Open links in Velox",style=MaterialTheme.typography.bodySmall)
                     }
+                    coil.compose.AsyncImage(R.drawable.velox,null,Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)))
                 }
-                entry(Icons.Default.Settings,"Extensions",extensions){
-                    if(available.isEmpty() || !site){browser.manageId="";open("Extensions")}else expandedAddons=!expandedAddons
+                MenuShortcuts(settings,available.size,expandedAddons,if(site)AdBlock.host(tab.url) else "",open){
+                    if(available.isEmpty() || !site){browser.manageId="";open("Extensions")}
+                    else expandedAddons=!expandedAddons
                 }
-                if(expandedAddons){
-                    available.forEach{ext->
-                        val command=browser.addons.action(ext,tab.session)
-                        fun manage(){browser.manageId=ext.id;open("Extensions")}
-                        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
-                            Row(Modifier.weight(1f).clickable{
-                                if(command==null)manage() else {open("");command.click()}
-                            }.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                                AddonIcon(ext)
-                                Text(ext.metaData?.name?:ext.id,Modifier.weight(1f))
-                                command?.badgeText?.takeIf{it.isNotBlank()}?.let{Text(it,color=colors.primary)}
+                if(site)Row(Modifier.fillMaxWidth()){
+                    action(Icons.Default.ArrowBack,"Back",browser.canReturn(tab)){open("");browser.goBack(tab)}
+                    action(Icons.Default.ArrowForward,"Forward",tab.forward){open("");tab.session.goForward()}
+                    action(Icons.Default.Share,"Share"){open("");context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,tab.url),"Share"))}
+                    action(Icons.Default.Refresh,"Refresh"){open("");browser.reload()}
+                }
+                if(site || more || expandedAddons)Column(Modifier.fillMaxWidth().lens(26,colors.surface,.83f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    if(expandedAddons){
+                        available.forEach{ext->
+                            val command=browser.addons.action(ext,tab.session)
+                            fun manage(){browser.manageId=ext.id;open("Extensions")}
+                            Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                                Row(Modifier.weight(1f).clickable{
+                                    if(command==null)manage() else {open("");command.click()}
+                                }.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                                    AddonIcon(ext)
+                                    Text(ext.metaData?.name?:ext.id,Modifier.weight(1f))
+                                    command?.badgeText?.takeIf{it.isNotBlank()}?.let{Text(it,color=colors.primary)}
+                                }
+                                IconButton(onClick={manage()}){Icon(Icons.Default.Settings,"Extension settings")}
                             }
-                            IconButton(onClick={manage()}){Icon(Icons.Default.Settings,"Extension settings")}
+                        }
+                        entry(Icons.Default.Settings,"Manage extensions"){browser.manageId="";open("Extensions")}
+                    }
+                    if(site){
+                        entry(Icons.Default.Star,"Bookmark page"){settings.save("bookmarks",listOf(tab.url)+settings.values("bookmarks"));open("")}
+                        entry(Icons.Default.Search,"Find in page")
+                        entry(Icons.Default.Settings,"Desktop site"){
+                            tab.desktop=!tab.desktop
+                            tab.session.settings.userAgentMode=if(tab.desktop)GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                            tab.session.settings.viewportMode=if(tab.desktop)GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                            browser.reload();open("")
                         }
                     }
-                    entry(Icons.Default.Settings,"Manage extensions"){browser.manageId="";open("Extensions")}
+                    if(site)entry(Icons.Default.MoreVert,"More"){more=!more}
+                    if(more){
+                        entry(Icons.Default.Add,"New tab"){browser.newTab();open("")}
+                        entry(Icons.Default.Lock,"Private tab"){browser.newTab(privateMode=true);open("")}
+                        entry(Icons.Default.Home,"Home"){browser.home();open("")}
+                        entry(Icons.Default.Lock,"Secure DNS")
+                        if(site){
+                            entry(Icons.Default.Edit,"Translate page")
+                            entry(Icons.Default.List,"Summarize page"){open("Summary")}
+                            entry(Icons.Default.Warning,"Report broken site"){open("Report site")}
+                            entry(Icons.Default.Star,"Add to shortcuts"){
+                                settings.save("shortcuts",listOf(tab.url)+settings.values("shortcuts"))
+                                android.widget.Toast.makeText(context,"Shortcut saved",0).show();open("")
+                            }
+                            entry(Icons.Default.Home,"Add app to Home screen"){open("Pin page")}
+                            entry(Icons.Default.Add,"Save to collection"){open("Collections")}
+                            entry(Icons.Default.ArrowForward,"Open in app"){open("External app")}
+                            entry(Icons.Default.KeyboardArrowDown,"Save as PDF"){open("Save PDF")}
+                            entry(Icons.Default.List,"Print")
+                            entry(Icons.Default.PlayArrow,"Find media")
+                        }else entry(Icons.Default.List,"Collections")
+                        entry(Icons.Default.List,"Files")
+                        entry(Icons.Default.Refresh,"Legacy browser")
+                    }
                 }
-                if(site)entry(Icons.Default.MoreVert,"More"){more=!more}
-                if(more){
-                    entry(Icons.Default.Add,"New tab"){browser.newTab();open("")}
-                    entry(Icons.Default.Lock,"Private tab"){browser.newTab(privateMode=true);open("")}
-                    entry(Icons.Default.Home,"Home"){browser.home();open("")}
-                    entry(Icons.Default.Lock,"Secure DNS")
-                    if(site){
-                        entry(Icons.Default.Edit,"Translate page")
-                        entry(Icons.Default.List,"Summarize page"){open("Summary")}
-                        entry(Icons.Default.Warning,"Report broken site"){open("Report site")}
-                        entry(Icons.Default.Star,"Add to shortcuts"){
-                            settings.save("shortcuts",listOf(tab.url)+settings.values("shortcuts"))
-                            android.widget.Toast.makeText(context,"Shortcut saved",0).show();open("")
-                        }
-                        entry(Icons.Default.Home,"Add app to Home screen"){open("Pin page")}
-                        entry(Icons.Default.Add,"Save to collection"){open("Collections")}
-                        entry(Icons.Default.ArrowForward,"Open in app"){open("External app")}
-                        entry(Icons.Default.KeyboardArrowDown,"Save as PDF"){open("Save PDF")}
-                        entry(Icons.Default.List,"Print")
-                        entry(Icons.Default.PlayArrow,"Find media")
-                    }else entry(Icons.Default.List,"Collections")
-                    entry(Icons.Default.List,"Files")
-                    entry(Icons.Default.Refresh,"Legacy browser")
+                Row(Modifier.fillMaxWidth().lens(24,colors.surface,.82f)){
+                    action(Icons.Default.DateRange,"History"){open("History")}
+                    action(Icons.Default.Star,"Bookmarks"){open("Bookmarks")}
+                    action(Icons.Default.KeyboardArrowDown,"Downloads"){open("Downloads")}
+                    action(Icons.Default.Lock,"Passwords"){open("Passwords")}
                 }
-            }
-            Row(Modifier.fillMaxWidth().lens(24,colors.surface,.82f)){
-                action(Icons.Default.DateRange,"History"){open("History")}
-                action(Icons.Default.Star,"Bookmarks"){open("Bookmarks")}
-                action(Icons.Default.KeyboardArrowDown,"Downloads"){open("Downloads")}
-                action(Icons.Default.Lock,"Passwords"){open("Passwords")}
-            }
-            Column(Modifier.lens(26,colors.surface,.83f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                if(!site){
-                    entry(Icons.Default.AccountCircle,"Local profile","Manage history and bookmarks"){open("History")}
-                    entry(Icons.Default.Edit,"Customize homepage")
-                }
-                entry(Icons.Default.Settings,"Settings")
-                if(!site)entry(Icons.Default.MoreVert,"More"){more=!more}
-                if(settings.flag("quit_clear",false))entry(Icons.Default.Close,"Quit and clear data"){
-                    open("Quit")
+                Column(Modifier.lens(26,colors.surface,.83f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    if(!site){
+                        entry(Icons.Default.AccountCircle,"Local profile","Manage history and bookmarks"){open("History")}
+                        entry(Icons.Default.Edit,"Customize homepage")
+                    }
+                    entry(Icons.Default.Settings,"Settings")
+                    if(!site)entry(Icons.Default.MoreVert,"More"){more=!more}
+                    if(settings.flag("quit_clear",false))entry(Icons.Default.Close,"Quit and clear data"){
+                        open("Quit")
+                    }
                 }
             }
         }
