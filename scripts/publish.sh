@@ -42,6 +42,8 @@ cp "$notes" "$out/notes.md"
 {
     if [[ -z "${VELOX_KEYSTORE_B64:-}" ]]; then
         printf '\nAndroid APKs unavailable until permanent signing is configured.\n'
+    else
+        printf '\n<!-- velox-android-cert:%s -->\n' "$VELOX_CERT_SHA256"
     fi
     printf '\n## Downloads • %s\n\n' "$tag"
     for asset in "$out"/Velox-* "$out"/SHA256SUMS.txt; do

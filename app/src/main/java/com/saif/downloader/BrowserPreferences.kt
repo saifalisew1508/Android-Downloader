@@ -26,7 +26,7 @@ private val privacyItems=listOf("DNS over HTTPS","Ad blocking","Network","Device
 
 private val groups=linkedMapOf(
     "General" to listOf("Search","Tabs","Homepage","Customize","Passwords","Autofill","Accessibility","Language","Translations","Page summaries","Set as default browser"),
-    "Advanced" to listOf(SECURITY,"Extensions","Open links in apps","Download Settings","Browser engine","Browser Labs","Remote debugging via USB"),
+    "Advanced" to listOf(SECURITY,"Backup and restore","Extensions","Open links in apps","Download Settings","Browser engine","Browser Labs","Remote debugging via USB"),
     "About" to listOf("Feedback","About Velox")
 )
 
@@ -90,6 +90,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         "Translations"->"Language and translation tools"
         "Page summaries"->"On-device highlights and gestures"
         "Feedback"->"Report a problem on GitHub"
+        "Backup and restore"->"Export or merge bookmarks and shortcuts"
         "About Velox"->"Version, updates and licenses"
         "Search"->settings.choice("engine","Google")
         "Tabs"->if(settings.restoreTabs)"Restore tabs" else "Start fresh"
@@ -216,6 +217,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                 Box(Modifier.weight(1f).then(if(section=="Download Settings"||section=="Ad blocking")Modifier else inset)){legacy(section)}
             }else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).then(inset)){
                 when(section){
+                    "Backup and restore"->BackupScreen(settings,browser)
                     "Device privacy"->{
                         Text("Secure DNS encrypts lookups. Websites still see your public IP. A VPN changes the route for apps it covers.",Modifier.padding(16.dp))
                         NetworkPrivacyStatus()

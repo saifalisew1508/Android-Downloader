@@ -28,3 +28,28 @@ internal fun parseRelease(json:JSONObject,current:String,abi:String):ReleaseInfo
     require(size in 1L..536870912L)
     return ReleaseInfo(version,url,size,hash.substringAfter(':'))
 }
+
+// The marker is an early compatibility hint. Always verify the downloaded APK separately.
+internal class MissingAndroidBuild : Exception()
+internal class SignerMismatch : Exception()
+
+internal fun compatibleRelease(json: JSONObject, current: String, abi: String, installed: Set<String>?): ReleaseInfo? {
+    val version = json.getString("tag_name").removePrefix("v")
+    if (!json.optBoolean("draft") && !json.optBoolean("prerelease") && isUpgrade(current, version)) {
+        val name = "Velox-$version-android-$abi-test.apk"
+        val assets = json.getJSONArray("assets")
+        if ((0 until assets.length()).none { assets.getJSONObject(it).optString("name") == name }) {
+            throw MissingAndroidBuild()
+        }
+        if (installed != null) {
+            val markers = json.optString("body").lineSequence().map { it.trim() }
+                .filter { it.startsWith("<!-- velox-android-cert:") }.toList()
+            if (markers.isNotEmpty()) {
+                val marker = Regex("<!-- velox-android-cert:([0-9a-f]{64}) -->")
+                val digest = requireNotNull(marker.matchEntire(markers.single())).groupValues[1]
+                if (installed != setOf(digest)) throw SignerMismatch()
+            }
+        }
+    }
+    return parseRelease(json, current, abi)
+}

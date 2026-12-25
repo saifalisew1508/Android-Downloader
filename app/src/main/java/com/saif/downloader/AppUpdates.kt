@@ -65,7 +65,12 @@ private suspend fun downloadApk(context:Context,release:ReleaseInfo,progress:(In
         target
     }finally{connection.disconnect();temp.delete()}
 }
-private class SignerMismatch:Exception()
+private fun installedSigners(context: Context): Set<String> {
+    val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+    return requireNotNull(info.signingInfo).apkContentsSigners.map { signer ->
+        MessageDigest.getInstance("SHA-256").digest(signer.toByteArray()).joinToString("") { "%02x".format(it) }
+    }.toSet()
+}
 
 internal val LocalUpdateCheck=staticCompositionLocalOf<()->Unit>{{}}
 @Composable internal fun Updates(content:@Composable ()->Unit){
@@ -104,7 +109,8 @@ internal val LocalUpdateCheck=staticCompositionLocalOf<()->Unit>{{}}
                     val c=connect(API,"application/vnd.github+json")
                     try{
                         val data=c.inputStream.bufferedReader().use{it.readText()}
-                        parseRelease(JSONObject(data),current,Build.SUPPORTED_ABIS.first())
+                        compatibleRelease(JSONObject(data), current, Build.SUPPORTED_ABIS.first(),
+                            if (direct) installedSigners(context) else null)
                     }finally{c.disconnect()}
                 }
                 prefs.edit().putLong("last",now).apply()
@@ -112,6 +118,14 @@ internal val LocalUpdateCheck=staticCompositionLocalOf<()->Unit>{{}}
                 note=if(manual&&found==null)"Velox $current is up to date." else ""
                 offer=found
             }catch(e:CancellationException){throw e}
+            catch (_: MissingAndroidBuild) {
+                prefs.edit().putLong("last", now).apply()
+                if (manual) note = "A newer release exists, but no Android package is available for this device yet."
+            }
+            catch (_: SignerMismatch) {
+                prefs.edit().putLong("last", now).apply()
+                if (manual) note = "This release uses a different signing key. No APK was downloaded. Keep your current app and export links in Settings → Backup and restore."
+            }
             catch(_:Exception){if(manual)note="Cannot check for updates. Please try again later."}
             finally{checking=false}
         }

@@ -323,7 +323,15 @@ class StreamWorker(context:Context,params:WorkerParameters):CoroutineWorker(cont
     private suspend fun muxMp4(folder:File,video:ClearPlaylist,audio:ClearPlaylist?,direct:Boolean):File{
         folder.deleteRecursively()
         check(folder.mkdirs()){"Cannot create track cache"}
-        store.update(id){it.put("paired",true).put("bytes",0)}
+        store.update(id) { job ->
+            job.put("paired",true).put("bytes",0)
+            // Pause may have been requested during manifest resolution, before the
+            // worker knew it would mux tracks instead of checkpointing segments.
+            if (job.optBoolean("pause")) {
+                LiveTransfers.hold(id)
+                job.put("pause",false).put("status",DownloadManager.STATUS_PAUSED).put("detail","Paused")
+            }
+        }
         var count=0L
         suspend fun track(name:String,playlist:ClearPlaylist):File{
             val links=playlist.ordered()

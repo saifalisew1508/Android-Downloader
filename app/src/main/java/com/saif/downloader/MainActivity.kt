@@ -294,13 +294,14 @@ class MainActivity : ComponentActivity() {
         fun forget(entry:Transfer){
             settings.setFlag("hidden_"+entry.id,true);removed++;deleting=null
         }
-        val filtered = transfers.filter { entry ->
-            (!filesOnly || entry.complete) && (filesOnly||entry.id !in hidden&&(settings.downloadHistory||entry.active||entry.failed)) && (when (statusFilter) {
-                "Active" -> entry.active
-                "Completed" -> entry.complete
-                "Failed" -> entry.failed
-                else -> true
-            }) && (kindFilter == "All types" || kindFilter == entry.kind.label)
+        var search by rememberSaveable(filesOnly) { mutableStateOf("") }
+        var sort by rememberSaveable(filesOnly) { mutableStateOf(TransferSort.DEFAULT) }
+        val history = settings.downloadHistory
+        val filtered = remember(transfers, filesOnly, hidden, history, search, statusFilter, kindFilter, sort) {
+            transfers.filter { entry ->
+                if (filesOnly) entry.complete
+                else entry.id !in hidden && (history || entry.active || entry.failed)
+            }.matchingTransfers(search, statusFilter, kindFilter, sort)
         }
 
         Scaffold(
@@ -330,6 +331,7 @@ class MainActivity : ComponentActivity() {
                     Text(if(scanning)"Checking Downloads/Velox…" else "Find saved files in Downloads/Velox")
                 }
                 if(filesOnly||transfers.isNotEmpty()){
+                    TransferTools(filtered, filesOnly, engine, { refresh() }, snack, search, { search = it }, sort, { sort = it })
                     var types by remember{mutableStateOf(false)}
                     LazyRow(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         item{
@@ -343,7 +345,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         if(filesOnly)item{TextButton(onClick={convertUri=null;converter=true}){Text("Convert to MP4")}}
-                        else items(listOf("All","Active","Completed","Failed")){status->
+                        else items(listOf("All","Active","Paused","Queued","Completed","Failed")){status->
                             FilterChip(selected=statusFilter==status,onClick={statusFilter=status},label={Text(status)})
                         }
                     }
