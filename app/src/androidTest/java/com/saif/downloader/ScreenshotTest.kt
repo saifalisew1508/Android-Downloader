@@ -111,7 +111,16 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("Back").performClick()
         shot("04-home")
         compose.onNodeWithContentDescription("Browser menu").performClick()
+        listOf("VPN/DNS","Extensions","Ad Blocker","Night mode").forEach{
+            compose.onNodeWithText(it).assertExists().assertHasClickAction()
+        }
         shot("05-menu")
+        tap("VPN/DNS")
+        compose.onNodeWithText("Browser DNS").assertExists()
+        compose.onNodeWithText("Configure Secure DNS").performScrollTo().performClick()
+        tap("Cancel")
+        compose.onNodeWithText("Android VPN settings").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
         verifyBlocker(compose.activity){action->compose.runOnUiThread{action()}}
     }
 
@@ -140,9 +149,11 @@ class ScreenshotTest {
         shot("04-secure-dns")
         tap("Cancel")
         compose.onNodeWithContentDescription("Browser menu").performClick()
+        tap("More")
         tap("Private tab")
         compose.onNodeWithText("Private browsing").assertExists()
         compose.onNodeWithContentDescription("Browser menu").performClick()
+        tap("More")
         tap("New tab")
         openFixture("player.html")
         compose.waitUntil(40000){compose.onAllNodesWithContentDescription("Find media").fetchSemanticsNodes().isNotEmpty()}

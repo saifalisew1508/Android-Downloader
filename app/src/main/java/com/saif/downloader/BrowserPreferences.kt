@@ -103,7 +103,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
         "Delete browsing data on quit"->if(settings.flag("quit_clear",false))"On" else "Off"
         "Open links in apps"->if(settings.externalApps)"Allow in legacy WebView" else "Off"
         "Notifications"->if(context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())"Allowed" else "Not allowed"
-        "Network"->"Private DNS and VPN"
+        "Network"->"VPN/DNS · IKEv2, Secure DNS and Android Private DNS"
         "Download Settings"->"Storage, Wi-Fi, history and MP4 conversion"
         "Extensions"->"Velox Extensions · Explore, install and manage"
         else->""
@@ -127,6 +127,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
             }
         }
     }
+    if(section=="Network"){NetworkScreen(browser,settings){back()};return}
     if(section=="DNS over HTTPS"){GeckoDnsDialog(browser,settings){back()};return}
     if(sheet=="Extensions"||sheet=="TranslateStore"){GeckoExtensions(browser,if(sheet=="TranslateStore")"translate" else ""){sheet=""};return}
     GlassHeaderScreen(header={
@@ -195,7 +196,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                 privacyItems.forEach{name->
                     val label=when(name){
                         "Local Network Access / Nearby Devices"->"Local network access"
-                        "Network"->"Android network settings"
+                        "Network"->"VPN/DNS"
                         "DNS over HTTPS"->"Secure DNS"
                         "Ad blocking"->"Ad blocker"
                         else->name
@@ -210,7 +211,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                 }
             }
         }else key(section){
-            if(section in listOf("Download Settings","Network","Feedback","Browser engine","Ad blocking","Delete browsing data","Customize","Auto convert to MP4")){
+            if(section in listOf("Download Settings","Feedback","Browser engine","Ad blocking","Delete browsing data","Customize","Auto convert to MP4")){
                 if(section=="Download Settings"||section=="Ad blocking")Spacer(inset)
                 
                 if(section=="Ad blocking")Option("Manage browser extensions","Install or enable a website blocker"){sheet="Extensions"}
@@ -221,7 +222,7 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
                     "Device privacy"->{
                         Text("Secure DNS encrypts lookups. Websites still see your public IP. A VPN changes the route for apps it covers.",Modifier.padding(16.dp))
                         NetworkPrivacyStatus()
-                        Option("VPN settings","Choose a VPN in Android"){launch(Settings.ACTION_VPN_SETTINGS)}
+                        Option("VPN/DNS","Manage VPN and DNS providers"){section="Network"}
                         Text("Reduce identifying browser signals in GeckoView. Some sites may work differently. This cannot hide your identity when signed in.",Modifier.padding(16.dp))
                         toggle("Fingerprinting protection","fingerprint",true){settings.setFlag("fingerprint",it);browser.applyPreferences()}
                         toggle("Global Privacy Control","gpc"){settings.setFlag("gpc",it);browser.applyPreferences()}
@@ -456,19 +457,6 @@ internal fun BrowserPreferences(settings:AppSettings,theme:String,browser:GeckoB
 
 @Composable
 private fun NetworkPrivacyStatus(){
-    val manager=LocalContext.current.getSystemService(android.net.ConnectivityManager::class.java)
-    var summary by remember{mutableStateOf("Checking connection…")}
-    LaunchedEffect(manager){
-        while(true){
-            val network=manager.activeNetwork
-            val caps=manager.getNetworkCapabilities(network)
-            val properties=manager.getLinkProperties(network)
-            val vpn=caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true
-            summary=if(network==null)"Offline" else
-                (if(vpn)"VPN detected" else "No VPN detected")+" · Android Private DNS "+
-                    (if(properties?.isPrivateDnsActive==true)"active" else "inactive")
-            kotlinx.coroutines.delay(2000)
-        }
-    }
-    Text(summary,Modifier.padding(16.dp),style=MaterialTheme.typography.titleMedium)
+    val network=rememberNetworkStatus()
+    Text(network.summary,Modifier.padding(16.dp),style=MaterialTheme.typography.titleMedium)
 }

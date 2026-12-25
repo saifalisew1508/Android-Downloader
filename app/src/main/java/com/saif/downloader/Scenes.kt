@@ -21,6 +21,8 @@ internal val scenes=listOf("Eclipse","Amber","Lagoon","Summit","Dusk","Bloom","T
 internal class SceneState(settings:AppSettings){
     var name by mutableStateOf(settings.choice("wallpaper",asset("Prism Flow.mp4")))
     var live by mutableStateOf(settings.flag("liveWall",true))
+    // Do not synchronously copy video frames while the menu is moving.
+    var pauseWallpaperSampling=false
     var phase by mutableFloatStateOf(0f)
     var origin by mutableStateOf(Offset.Zero)
 }
@@ -35,6 +37,7 @@ internal val LocalPlane=compositionLocalOf<androidx.compose.ui.graphics.layer.Gr
     LaunchedEffect(move){
         if(move)while(true){
             delay(50)
+            if(state.pauseWallpaperSampling)continue
             state.phase=(state.phase+.006f)%6.2831855f
         }
     }

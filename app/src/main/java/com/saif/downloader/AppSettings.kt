@@ -11,12 +11,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.delay
 
 class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("downloader_settings",Context.MODE_PRIVATE)
@@ -41,9 +38,14 @@ class AppSettings(context: Context) {
     var geckoEnabled:Boolean
         get()=flag("gecko_enabled",true)
         set(v)=setFlag("gecko_enabled",v)
-    var geckoDns:String
-        get()=prefs.getString("gecko_dns","").orEmpty()
-        set(v){prefs.edit().putString("gecko_dns",v).apply()}
+    val geckoDns:String get()=prefs.getString("gecko_dns","").orEmpty()
+    internal fun saveDns(level:String, endpoint:String, exceptions:List<String>){
+        val edit=prefs.edit().putString("dnsLevel",level)
+            .putString("gecko_dns",endpoint)
+            .putString("dnsExceptions",exceptions.distinct().joinToString("\n"))
+        if(endpoint.isNotBlank())edit.putString("lastResolver",endpoint)
+        edit.apply()
+    }
     var restoreTabs:Boolean
         get()=flag("restore_tabs",true)
         set(v){setFlag("restore_tabs",v);if(!v){save("tabs",emptyList());save("gecko_tabs",emptyList());save("gecko_labels",emptyList());save("gecko_times",emptyList())}}
@@ -82,18 +84,26 @@ class AppSettings(context: Context) {
         if(flag(key,false))return false
         setFlag(key,true);return true
     }
+    private var appearance by mutableStateOf(prefs.getString("theme","System") ?: "System")
     var theme: String
-        get() = prefs.getString("theme","System") ?: "System"
-        set(value) { prefs.edit().putString("theme",value).apply() }
+        get() = appearance
+        set(value) {
+            prefs.edit().putString("theme",value).apply()
+            appearance = value
+        }
     var wifiOnly: Boolean
         get()=prefs.getBoolean("wifi_only",false)
         set(value){prefs.edit().putBoolean("wifi_only",value).apply()}
     var cosmeticAds:Boolean
         get()=prefs.getBoolean("cosmetic_ads",true)
         set(value){prefs.edit().putBoolean("cosmetic_ads",value).apply()}
+    private var blocking by mutableStateOf(prefs.getBoolean("ad_block",true))
     var adBlock:Boolean
-        get()=prefs.getBoolean("ad_block",true)
-        set(value){prefs.edit().putBoolean("ad_block",value).apply()}
+        get()=blocking
+        set(value){
+            prefs.edit().putBoolean("ad_block",value).apply()
+            blocking=value
+        }
     fun filterEnabled(profile:FilterProfile):Boolean=prefs.getBoolean("filter_"+profile.name,profile==FilterProfile.EASY_LIST||profile==FilterProfile.EASY_PRIVACY)
     fun setFilterEnabled(profile:FilterProfile,value:Boolean){prefs.edit().putBoolean("filter_"+profile.name,value).apply()}
     var dnsHostname:String
@@ -106,6 +116,8 @@ class AppSettings(context: Context) {
         get()=prefs.getBoolean("cookies",true)
         set(value){prefs.edit().putBoolean("cookies",value).apply();CookieManager.getInstance().setAcceptCookie(value)}
     fun values(key:String): List<String> = prefs.getString(key,"").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
+    internal fun firstLinks(key:String,limit:Int)=prefs.getString(key,"").orEmpty()
+        .lineSequence().filter{it.isNotBlank()}.take(limit).toList()
     internal fun savedLinks() = LinkBackup(values("bookmarks"), values("shortcuts"))
     internal fun mergeLinks(original: LinkBackup, merged: LinkBackup) {
         check(savedLinks() == original)
@@ -127,10 +139,11 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
     var history by remember { mutableStateOf(settings.historyEnabled) }
     var cookies by remember { mutableStateOf(settings.cookies) }
     val context=androidx.compose.ui.platform.LocalContext.current
-    var adBlock by remember{mutableStateOf(settings.adBlock)}
+    val adBlock=settings.adBlock
     var cosmeticAds by remember{mutableStateOf(settings.cosmeticAds)}
     var domain by remember{mutableStateOf("")}
     var custom by remember{mutableStateOf(settings.values("ad_custom"))}
+    var allowed by remember{mutableStateOf(settings.values("ad_exceptions"))}
     var notice by remember { mutableStateOf("") }
     val picker=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()){uri->
         if(uri!=null)runCatching{
@@ -141,21 +154,6 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
         }.onFailure{android.widget.Toast.makeText(context,"Cannot use this folder. Choose another folder.",1).show()}
     }
     val scope=rememberCoroutineScope()
-    val clipboard=LocalClipboardManager.current
-    var dns by remember { mutableStateOf(settings.dnsHostname) }
-    var dnsStatus by remember { mutableStateOf("Checking system DNS…") }
-    LaunchedEffect(section) {
-        if(section!="Network")return@LaunchedEffect
-        while(true){
-            dnsStatus=runCatching {
-                val cm=context.getSystemService(android.net.ConnectivityManager::class.java)
-                val lp=cm.getLinkProperties(cm.activeNetwork)
-                if(lp?.isPrivateDnsActive==true)"Active: "+(lp.privateDnsServerName?:"Automatic")
-                else "Private DNS not active on current network"
-            }.getOrDefault("System DNS status unavailable")
-            delay(2000)
-        }
-    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         when(section){
             "Customize"->{
@@ -299,9 +297,28 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 }
             }
             "Ad blocking"->{
-                PreferenceRow("Block website ads","Block matching page requests and media",adBlock,{adBlock=it;settings.adBlock=it})
+                PreferenceRow("Block website ads","Block matching page requests and media",adBlock,{settings.adBlock=it})
                 if(adBlock) {
                 if(!settings.geckoEnabled)PreferenceRow("Hide ad elements","Apply supported EasyList cosmetic rules",cosmeticAds,{cosmeticAds=it;settings.cosmeticAds=it})
+                Text("Allowed sites",style=MaterialTheme.typography.titleMedium)
+                Text("Rules are skipped for these sites and their subdomains. Reload open pages after editing.",
+                    style=MaterialTheme.typography.bodySmall)
+                var exception by remember { mutableStateOf("") }
+                val valid=exception.trim().lowercase().takeIf { validDnsException(it) && '.' in it && it.length<=253 && !it.endsWith('.') }
+                OutlinedTextField(exception,{exception=it},label={Text("Site hostname")},singleLine=true)
+                TextButton(enabled=valid!=null && valid !in allowed && allowed.size<100,onClick={
+                    if(valid!=null){
+                        allowed=allowed+valid
+                        settings.save("ad_exceptions",allowed)
+                        exception=""
+                    }
+                }){Text("Allow site")}
+                allowed.forEach{host->
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text(host,Modifier.weight(1f))
+                        TextButton(onClick={allowed=allowed-host;settings.save("ad_exceptions",allowed)}){Text("Remove")}
+                    }
+                }
                 Text("Filter lists",style=MaterialTheme.typography.titleMedium)
                 Text("Only supported domain and path rules apply. Reload open pages after changes.",style=MaterialTheme.typography.bodySmall)
                 FilterProfile.entries.forEach{profile->
@@ -344,35 +361,6 @@ fun SettingsPanel(section:String,settings: AppSettings, theme:String, onTheme:(S
                 TextButton(onClick={settings.save("history",emptyList());notice="Browsing history cleared"}) {Text("Clear browsing history")}
                 TextButton(onClick={CookieManager.getInstance().removeAllCookies { notice="Cookies cleared" };CookieManager.getInstance().flush();onClearCookies()}) {Text("Clear cookies")}
                 TextButton(onClick={onClearSites();notice="Site data, cache and open tabs cleared"}){Text("Clear all sites")}
-            }
-            "Network"->{
-                Text("Private DNS",style=MaterialTheme.typography.titleMedium)
-                Text(dnsStatus,style=MaterialTheme.typography.bodySmall)
-                Text("Choose a DNS-over-TLS hostname. Android applies it device-wide; this app cannot change the system setting directly.",style=MaterialTheme.typography.bodySmall)
-                val providers=linkedMapOf("Cloudflare" to "one.one.one.one","Google DNS" to "dns.google","AdGuard DNS (ad filtering)" to "dns.adguard-dns.com","Quad9" to "dns.quad9.net")
-                var provider by remember { mutableStateOf(providers.entries.firstOrNull{it.value==dns}?.key?:"Other") }
-                (providers.keys+"Other").forEach { name ->
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        RadioButton(selected=provider==name,onClick={provider=name;dns=providers[name].orEmpty();settings.dnsHostname=dns})
-                        Text(name)
-                    }
-                }
-                if(provider=="Other")OutlinedTextField(dns,{dns=it;settings.dnsHostname=it},label={Text("Custom DNS-over-TLS hostname")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                TextButton(onClick={clipboard.setText(AnnotatedString(dns.trim()));notice="DNS hostname copied"},enabled=dns.isNotBlank()){Text("Copy hostname")}
-                TextButton(onClick={
-                    val opened=runCatching{context.startActivity(android.content.Intent("android.settings.PRIVATE_DNS_SETTINGS"))}.isSuccess
-                    if(!opened)runCatching{context.startActivity(android.content.Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS))}
-                        .onFailure{notice="Open Android Settings and search for Private DNS"}
-                }){Text("Open Private DNS settings")}
-                HorizontalDivider()
-                Text("VPN",style=MaterialTheme.typography.titleMedium)
-                val connectivity=context.getSystemService(android.net.ConnectivityManager::class.java)
-                var vpn by remember{mutableStateOf(false)}
-                LaunchedEffect(connectivity){while(true){vpn=runCatching{connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)==true}.getOrDefault(false)
-                    delay(2000)
-                }}
-                Text(if(vpn)"System VPN active" else "System VPN not detected",style=MaterialTheme.typography.bodySmall)
-                TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS))}.onFailure{notice="VPN settings unavailable"}}){Text("Open Android VPN settings")}
             }
             "Feedback"->{
                 TextButton(onClick={runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/saifalisew1508/Velox/issues/new")))}}){Text("Feedback")}

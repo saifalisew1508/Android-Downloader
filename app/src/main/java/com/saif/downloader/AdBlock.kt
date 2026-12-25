@@ -107,10 +107,10 @@ object AdBlock {
     fun match(host:String,rule:String):Boolean=host==rule||host.endsWith("."+rule)
     fun blocked(requestUrl:String,topHost:String,settings:AppSettings):Boolean {
         if(!settings.adBlock||topHost.isBlank()||settings.values("ad_exceptions").any{match(topHost,it)})return false
-        val host=host(requestUrl)
+        val uri=Uri.parse(requestUrl)
+        val host=uri.host.orEmpty().lowercase().trimEnd('.')
         if(host.isBlank())return false
         val external=!match(host,topHost)&&!match(topHost,host)
-        val uri=Uri.parse(requestUrl)
         val path=uri.encodedPath.orEmpty()+ (uri.encodedQuery?.let{"?$it"}?:"")
         val suffixes=generateSequence(host){it.substringAfter('.', "").takeIf{suffix->suffix.contains('.')}}.toList()
         var denied=false
@@ -123,7 +123,8 @@ object AdBlock {
                 if(rule.matches(path,external)){if(rule.exception)return false;denied=true}
             }
         }
-        return denied||(external&&(builtIn+settings.values("ad_custom")).any{match(host,it)})
+        return denied || (external && (suffixes.any { it in builtIn } ||
+            settings.values("ad_custom").any { match(host,it) }))
     }
     fun response()=WebResourceResponse("text/plain","UTF-8",ByteArrayInputStream(ByteArray(0)))
 }

@@ -120,6 +120,7 @@ internal fun DrawScope.wallShade(dark:Boolean){
 
 @Composable internal fun wallpaperFrame(name:String,play:Boolean,enabled:Boolean):State<ImageBitmap?>{
     val context=LocalContext.current
+    val scene=LocalScene.current
     val frame=remember(name){mutableStateOf<ImageBitmap?>(null)}
     if(!enabled||!name.startsWith("file:"))return frame
     fun failed(){android.widget.Toast.makeText(context,"Background unavailable. Choose another file in Customize.",1).show()}
@@ -171,7 +172,7 @@ internal fun DrawScope.wallShade(dark:Boolean){
         LaunchedEffect(texture){
             while(isActive){
                 delay(50)
-                if(texture.tag!=true||viewport.height<=0||viewport.width<=0)continue
+                if((scene.pauseWallpaperSampling && frame.value!=null)||texture.tag!=true||viewport.height<=0||viewport.width<=0)continue
                 val aspect=viewport.width.toFloat()/viewport.height
                 val w=(640*minOf(1f,aspect)).roundToInt()
                 val h=(w/aspect).roundToInt()

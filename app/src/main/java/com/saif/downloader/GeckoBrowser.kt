@@ -164,7 +164,15 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             startWaiting.run()
         })
     }
+    internal fun applyAppearance(){
+        runtime.settings.setPreferredColorScheme(when(settings.theme){
+            "Dark" -> GeckoRuntimeSettings.COLOR_SCHEME_DARK
+            "Light" -> GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
+            else -> GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM
+        })
+    }
     fun applyPreferences(){
+        applyAppearance()
         val protection=settings.choice("protection","Standard")
         runtime.settings.contentBlocking.setAntiTracking(when(protection){
             "Off"->ContentBlocking.AntiTracking.NONE
@@ -190,9 +198,10 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
         runtime.settings.setLocales(if(locale=="System")null else arrayOf(locale))
     }
     fun applyDns(endpoint:String,level:String,exceptions:List<String>){
+        require(level in setOf("Default","Off","Max","Increased")){"Unknown DNS mode"}
         val manual=level=="Increased"||level=="Max"
         val url=if(manual)resolverUrl(endpoint) else ""
-        require(exceptions.all(::validDnsException)){"Invalid DNS exception"}
+        require(exceptions.size<=100 && exceptions.all(::validDnsException)){"Invalid DNS exception"}
         val mode=when(level){
             "Default"->GeckoRuntimeSettings.TRR_MODE_OFF
             "Increased"->GeckoRuntimeSettings.TRR_MODE_FIRST
@@ -205,9 +214,7 @@ class GeckoBrowser(private val context:Context,private val settings:AppSettings)
             setTrustedRecursiveResolverUri(url)
             setTrustedRecursiveResolverMode(mode)
         }
-        settings.geckoDns=if(manual)url else ""
-        settings.choose("dnsLevel",level)
-        settings.save("dnsExceptions",exceptions)
+        settings.saveDns(level,url,exceptions)
     }
     fun applyCookies(){
         val mode=when{
@@ -584,6 +591,10 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         }finally{busy=false}
     }
     BackHandler(tab.surface==TabSurface.WEB){browser.goBack(tab)}
+    if(dialog=="VPN/DNS"){
+        NetworkScreen(browser,settings){dialog=""}
+        return
+    }
     if(dialog=="History"||dialog=="Bookmarks"){
         LibraryScreen(browser,settings,dialog){dialog=""}
         return
@@ -597,6 +608,7 @@ fun GeckoBrowserPanel(browser:GeckoBrowser,settings:AppSettings,onPage:(String)-
         dialog=""
         when(action){
             "Settings"->onSettings()
+            "Ad blocking"->{browser.startSection="Ad blocking";onSettings()}
             "Search settings"->{browser.startSection="Search";onSettings()}
             "Tab settings"->{browser.startSection="Tabs";onSettings()}
             "Customize homepage"->{browser.startSection="Homepage";onSettings()}
