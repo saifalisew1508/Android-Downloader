@@ -39,9 +39,10 @@ internal fun verifyBlocker(activity:MainActivity,ui:(()->Unit)->Unit){
             for(block in listOf(false,true)){
                 prefs.save("ad_custom",if(block)listOf("127.0.0.1") else emptyList())
                 val done=CountDownLatch(1)
-                val session=GeckoSession()
+                lateinit var session:GeckoSession
                 var result=""
                 ui{
+                    session=GeckoSession()
                     session.contentDelegate=object:GeckoSession.ContentDelegate{
                         override fun onTitleChange(session:GeckoSession,title:String?){
                             if(title=="loaded"||title=="blocked"){result=title;done.countDown()}
